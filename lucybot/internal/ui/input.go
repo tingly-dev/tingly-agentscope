@@ -66,9 +66,8 @@ const (
 // NewInput creates a new input component
 func NewInput() Input {
 	ta := textarea.New()
-	ta.Placeholder = "Type your message... (Enter to submit, Ctrl+J for new line)"
+	ta.Placeholder = "Type your message... (Enter to submit, Ctrl+Enter for new line)"
 	ta.ShowLineNumbers = false
-	// MaxHeight is 0 (unlimited) to allow arbitrary number of lines
 	// Use SetPromptFunc to only show ">" on the first line
 	ta.SetPromptFunc(2, func(lineIdx int) string {
 		if lineIdx == 0 {

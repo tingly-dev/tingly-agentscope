@@ -30,6 +30,7 @@ type Message struct {
 type SessionInfo struct {
 	ID           string    `json:"id"`
 	Name         string    `json:"name,omitempty"`
+	FirstQuery   string    `json:"first_query,omitempty"` // First user query for session title
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
 	MessageCount int       `json:"message_count"`

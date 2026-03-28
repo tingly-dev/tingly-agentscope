@@ -27,6 +27,7 @@ type JSONLSessionMetadata struct {
 	Type       string    `json:"_type"`
 	ID         string    `json:"id"`
 	Name       string    `json:"name"`
+	FirstQuery string    `json:"first_query,omitempty"`
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
 	WorkingDir string    `json:"working_dir,omitempty"`
@@ -342,6 +343,9 @@ func (s *JSONLStore) loadHeader(id string) (*JSONLSessionMetadata, error) {
 				if name, ok := header["name"].(string); ok {
 					metadata.Name = name
 				}
+				if firstQuery, ok := header["first_query"].(string); ok {
+					metadata.FirstQuery = firstQuery
+				}
 				if created, ok := header["created_at"].(string); ok {
 					if t, err := time.Parse(time.RFC3339, created); err == nil {
 						metadata.CreatedAt = t
@@ -406,10 +410,11 @@ func (s *JSONLStore) List() ([]*SessionInfo, error) {
 			ID: sessionID,
 		}
 
-		// Try to read header
+	// Try to read header
 		header, err := s.loadHeaderWithPath(filename)
 		if err == nil {
 			info.Name = header.Name
+			info.FirstQuery = header.FirstQuery
 			info.CreatedAt = header.CreatedAt
 			info.UpdatedAt = header.UpdatedAt
 			// Use agent_name from header if available, otherwise use from filename
@@ -426,6 +431,40 @@ func (s *JSONLStore) List() ([]*SessionInfo, error) {
 		messages, err := s.LoadMessagesWithPath(filename)
 		if err == nil {
 			info.MessageCount = len(messages)
+
+			// If FirstQuery is not in header, extract from first user message
+			if info.FirstQuery == "" {
+				for _, msg := range messages {
+					if msg.Role == "user" {
+						// Extract text content - may be string or JSON
+						if contentStr, ok := msg.Content.(string); ok {
+							info.FirstQuery = contentStr
+							break
+						} else if contentBytes, err := json.Marshal(msg.Content); err == nil {
+							// For structured content, try to extract text from blocks
+							info.FirstQuery = string(contentBytes)
+							// Truncate if too long
+							if len(info.FirstQuery) > 100 {
+								info.FirstQuery = info.FirstQuery[:97] + "..."
+							}
+							break
+						}
+					}
+				}
+			}
+
+			// Also get the last message for LastMessage
+			if info.LastMessage == "" && len(messages) > 0 {
+				lastMsg := messages[len(messages)-1]
+				if contentStr, ok := lastMsg.Content.(string); ok {
+					info.LastMessage = contentStr
+				} else if contentBytes, err := json.Marshal(lastMsg.Content); err == nil {
+					info.LastMessage = string(contentBytes)
+					if len(info.LastMessage) > 200 {
+						info.LastMessage = info.LastMessage[:197] + "..."
+					}
+				}
+			}
 		}
 
 		// Get file size
@@ -502,6 +541,9 @@ func (s *JSONLStore) loadHeaderWithPath(filename string) (*JSONLSessionMetadata,
 				}
 				if id, ok := header["id"].(string); ok {
 					metadata.ID = id
+				}
+				if firstQuery, ok := header["first_query"].(string); ok {
+					metadata.FirstQuery = firstQuery
 				}
 				if created, ok := header["created_at"].(string); ok {
 					if t, err := time.Parse(time.RFC3339, created); err == nil {

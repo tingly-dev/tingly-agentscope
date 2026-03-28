@@ -129,9 +129,25 @@ func (r *MessageRenderer) renderTextBlock(sb *strings.Builder, block *message.Te
 	sb.WriteString(AssistantStyle.Render("Assistant"))
 	sb.WriteString("\n")
 
-	// Render markdown content
+	// Render markdown content and trim leading/trailing newlines
 	rendered := r.renderMarkdown(text)
-	sb.WriteString(rendered)
+	rendered = strings.Trim(rendered, "\n")
+
+	// Don't write anything if content is empty after trimming
+	if rendered == "" {
+		return
+	}
+
+	lines := strings.Split(rendered, "\n")
+	for _, line := range lines {
+		// Skip empty lines
+		if line == "" {
+			continue
+		}
+		sb.WriteString(ModelIndent)
+		sb.WriteString(line)
+		sb.WriteString("\n")
+	}
 }
 
 // tryRenderStructuredThought attempts to render JSON thought structure
@@ -455,14 +471,19 @@ func (r *MessageRenderer) RenderTurn(turn *InteractionTurn) string {
 
 // renderUserTurn renders a user turn
 func (r *MessageRenderer) renderUserTurn(sb *strings.Builder, turn *InteractionTurn) {
-	sb.WriteString(UserStyle.Render("You"))
-	sb.WriteString("\n")
-
 	// Extract text content
 	textBlocks := turn.GetTextBlocks()
 	if len(textBlocks) > 0 {
 		content := textBlocks[0].Text
-		sb.WriteString(ContentStyle.Render(content))
+
+		// Create user query style with light grey background
+		userQueryStyle := lipgloss.NewStyle().
+			Foreground(lipgloss.Color("#c0caf5")).
+			Background(lipgloss.Color("#3b4261")).
+			Padding(0, 1)
+
+		// Prefix with "> " and apply highlighting style
+		sb.WriteString(userQueryStyle.Render("> " + content))
 	}
 }
 
@@ -576,11 +597,23 @@ func (r *MessageRenderer) renderTextBlockInTurn(sb *strings.Builder, block *mess
 
 	// Render with markdown
 	rendered := r.renderMarkdown(text)
+	// Trim leading/trailing newlines from markdown rendering
+	rendered = strings.Trim(rendered, "\n")
+
+	// Don't write anything if content is empty after trimming
+	if rendered == "" {
+		return
+	}
+
 	lines := strings.Split(rendered, "\n")
 
 	// Content lines are plain (no vertical line on the left)
 	// The branch line is already drawn in renderAssistantTurn
 	for _, line := range lines {
+		// Skip empty lines
+		if line == "" {
+			continue
+		}
 		sb.WriteString(ModelIndent)
 		sb.WriteString(line)
 		sb.WriteString("\n")

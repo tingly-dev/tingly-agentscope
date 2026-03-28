@@ -115,6 +115,7 @@ func (m *Manager) List() ([]*SessionInfo, error) {
 		info := &SessionInfo{
 			ID:           session.ID,
 			Name:         session.Name,
+			FirstQuery:   session.FirstQuery,
 			CreatedAt:    session.CreatedAt,
 			UpdatedAt:    session.UpdatedAt,
 			MessageCount: 0, // No messages yet

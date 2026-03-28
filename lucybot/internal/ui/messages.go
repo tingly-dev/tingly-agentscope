@@ -195,7 +195,7 @@ func (m *Messages) totalLines() int {
 		// Approximate line count from rendered turn
 		rendered := m.renderer.RenderTurn(turn)
 		lines := strings.Count(rendered, "\n") + 1
-		total += lines + 1 // +1 for separator
+		total += lines
 	}
 	return total
 }
@@ -209,16 +209,16 @@ func (m *Messages) View() string {
 	// Build all lines first
 	var allLines []string
 
-	for _, turn := range m.turns {
+	for i, turn := range m.turns {
 		rendered := m.renderer.RenderTurn(turn)
 		if rendered != "" {
 			lines := strings.Split(rendered, "\n")
 			allLines = append(allLines, lines...)
 
-			// Add separator after each turn
-			separatorStyle := lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#565f89"))
-			allLines = append(allLines, separatorStyle.Render(strings.Repeat("─", m.width)))
+			// Add empty line after user turns (except the last turn)
+			if turn.Role == "user" && i < len(m.turns)-1 {
+				allLines = append(allLines, "")
+			}
 		}
 	}
 
@@ -342,10 +342,10 @@ func (m *Messages) getVisibleLines(allLines []string) []string {
 func (m *Messages) Height() int {
 	height := 0
 	for _, turn := range m.turns {
-		// Header + content lines + separator
+		// Content lines
 		rendered := m.renderer.RenderTurn(turn)
 		lines := strings.Count(rendered, "\n") + 1
-		height += 1 + lines + 1
+		height += lines
 	}
 	return height
 }

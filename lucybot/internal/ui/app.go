@@ -13,6 +13,7 @@ import (
 	"github.com/muesli/termenv"
 	"github.com/tingly-dev/lucybot/internal/agent"
 	"github.com/tingly-dev/lucybot/internal/config"
+	"github.com/tingly-dev/lucybot/internal/session"
 	"github.com/tingly-dev/lucybot/internal/skills"
 	agentscopeAgent "github.com/tingly-dev/tingly-agentscope/pkg/agent"
 	"github.com/tingly-dev/tingly-agentscope/pkg/message"
@@ -418,9 +419,42 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case ShowSessionPickerMsg:
 		// Show the session picker
-		a.sessionPicker = newSessionPicker(msg.Sessions, nil)
+		a.sessionPicker = newSessionPicker(msg.Sessions, a.agent.GetSessionManager())
 		// Set initial size for the picker
 		pickerHeight := a.height - 6 // Leave room for title and hint
+		if pickerHeight < 5 {
+			pickerHeight = 5
+		}
+		a.sessionPicker.list.SetSize(a.width, pickerHeight)
+		return a, nil
+
+	case SessionDeletedMsg:
+		// Handle session deletion
+		return a, func() tea.Msg {
+			// Get session manager to delete the session
+			if a.agent == nil || a.agent.GetSessionManager() == nil {
+				return SystemMsg{Content: "Session manager not available"}
+			}
+
+			mgr := a.agent.GetSessionManager()
+			if err := mgr.Delete(msg.SessionID); err != nil {
+				return SystemMsg{Content: fmt.Sprintf("Failed to delete session: %v", err)}
+			}
+
+			// Reload sessions and show picker again
+			sessions, err := mgr.List()
+			if err != nil {
+				return SystemMsg{Content: fmt.Sprintf("Failed to list sessions: %v", err)}
+			}
+
+			// Return a message that contains both the deletion confirmation and new sessions
+			return ReloadPickerMsg{Sessions: sessions}
+		}
+
+	case ReloadPickerMsg:
+		// Reload the session picker with updated sessions
+		a.sessionPicker = newSessionPicker(msg.Sessions, a.agent.GetSessionManager())
+		pickerHeight := a.height - 6
 		if pickerHeight < 5 {
 			pickerHeight = 5
 		}
@@ -469,6 +503,11 @@ type ResponseMsg struct {
 // StreamedMsg is sent when a message is streamed from the agent during ReAct loop
 type StreamedMsg struct {
 	Msg *message.Msg
+}
+
+// ReloadPickerMsg is sent to reload the session picker with updated sessions
+type ReloadPickerMsg struct {
+	Sessions []*session.SessionInfo
 }
 
 // redrawMsg triggers a view redraw without any other effect
@@ -1173,64 +1212,89 @@ func (a *App) View() string {
 		return a.sessionPicker.View()
 	}
 
-	// Build the layout
-	var sections []string
+	// Calculate heights
+	statusHeight := 1
+	separatorHeight := 1 // Separator above input
+	separatorBelowInputHeight := 1 // Separator below input, above status bar
+	inputHeight := a.input.height
+	totalBottomHeight := separatorHeight + inputHeight + separatorBelowInputHeight + statusHeight
+	availableHeight := a.height - totalBottomHeight
+
+	// Build the main content (banner + messages)
+	var mainContent strings.Builder
 
 	// Show banner if no messages yet
 	if !a.messages.HasMessages() {
-		bannerStyle := lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#c0caf5"))
 		// Get absolute path for working directory
 		workDir := a.config.Agent.WorkingDirectory
 		if absPath, err := filepath.Abs(workDir); err == nil {
 			workDir = absPath
 		}
-		banner := `
-   \🎀/     LucyBot v0.1.0
+		banner := `   \🎀/     LucyBot v0.1.0
     ||      Your personal assistant
    /||\     ` + workDir + `
-  (_/\_)
-`
-		sections = append(sections, bannerStyle.Render(banner))
+  (_/\_)`
+
+		// Create box style
+		boxStyle := lipgloss.NewStyle().
+			Border(lipgloss.RoundedBorder()).
+			BorderForeground(lipgloss.Color("#7aa2f7")).
+			Padding(1, 2).
+			Width(min(a.width-4, 60))
+
+		// Inner content style
+		contentStyle := lipgloss.NewStyle().
+			Foreground(lipgloss.Color("#c0caf5"))
+
+		// Combine content with box
+		bannerBox := boxStyle.Render(contentStyle.Render(banner))
+		mainContent.WriteString(bannerBox)
+		mainContent.WriteString("\n")
 	}
 
-	// Messages area (scrollable)
+	// Messages area
 	messagesView := a.messages.View()
-	sections = append(sections, messagesView)
+	mainContent.WriteString(messagesView)
 
 	// Thinking indicator
 	if a.thinking {
 		thinkingStyle := lipgloss.NewStyle().
 			Foreground(lipgloss.Color("#7aa2f7")).
 			Italic(true)
-		sections = append(sections, thinkingStyle.Render(a.spinner.View()+" Thinking..."))
+		mainContent.WriteString("\n")
+		mainContent.WriteString(thinkingStyle.Render(a.spinner.View()+" Thinking..."))
 	}
 
-	// Separator line above input
+	// Build the bottom sections
 	separatorStyle := lipgloss.NewStyle().
 		Foreground(lipgloss.Color("#565f89"))
 	separator := separatorStyle.Render(strings.Repeat("─", a.width))
-	sections = append(sections, separator)
-
-	// Input area with popup
 	inputView := a.input.View()
-	sections = append(sections, inputView)
-
-	// Separator line below input
-	sections = append(sections, separator)
-
-	// Status bar at bottom
 	statusView := a.statusBar.View()
 
-	// Combine sections
-	mainContent := strings.Join(sections, "\n")
-
-	// Join everything
-	return lipgloss.JoinVertical(
+	bottomSection := lipgloss.JoinVertical(
 		lipgloss.Left,
-		mainContent,
+		separator,
+		inputView,
+		separator,
 		statusView,
 	)
+
+	// Count lines in main content to calculate padding
+	mainContentStr := mainContent.String()
+	lines := strings.Count(mainContentStr, "\n") + 1
+	remainingSpace := availableHeight - lines
+
+	// Add padding to push bottom section to the bottom
+	var result strings.Builder
+	result.WriteString(mainContentStr)
+	if remainingSpace > 0 {
+		result.WriteString(strings.Repeat("\n", remainingSpace))
+	}
+	result.WriteString("\n")
+	result.WriteString(bottomSection)
+
+	return result.String()
 }
 
 // adjustInputHeight adjusts the input height based on content
@@ -1254,6 +1318,14 @@ func (a *App) adjustInputHeight() {
 	if contentHeight != a.input.height {
 		a.input.SetSize(a.width, contentHeight)
 	}
+}
+
+// min returns the minimum of two integers
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 // Run starts the TUI application
