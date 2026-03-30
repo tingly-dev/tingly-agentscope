@@ -55,14 +55,14 @@ func TestPasteDetector_IsPaste(t *testing.T) {
 			expected: false,
 		},
 		{
-			name:     "exactly 100 chars with newline",
-			content:  strings.Repeat("a", 99) + "\n",
-			expected: false, // Not > 100
+			name:     "20 chars with newline",
+			content:  strings.Repeat("a", 19) + "\n",
+			expected: false, // Not > 20
 		},
 		{
-			name:     "101 chars with newline",
-			content:  strings.Repeat("a", 100) + "\n",
-			expected: true,
+			name:     "21 chars with newline",
+			content:  strings.Repeat("a", 20) + "\n",
+			expected: true, // > 20 chars for multi-line
 		},
 	}
 
@@ -87,7 +87,7 @@ func TestPasteDetector_RateBasedDetection(t *testing.T) {
 	var resultContent string
 	for _, r := range content {
 		// Process characters very quickly (within 100ms window)
-		resultContent = pd.OnKeyRune(r)
+		resultContent = pd.OnKeyRunes([]rune{r})
 		if resultContent != "" {
 			// Got a paste detection - detector found rapid input
 			break
@@ -113,7 +113,7 @@ func TestPasteDetector_SlowTyping(t *testing.T) {
 	content := "Hello world"
 
 	for i, r := range content {
-		pd.OnKeyRune(r)
+		pd.OnKeyRunes([]rune{r})
 		// Sleep to simulate slow typing
 		if i < len(content)-1 {
 			time.Sleep(150 * time.Millisecond) // 150ms between chars = over threshold
@@ -148,7 +148,7 @@ func TestPasteDetector_RegularTyping(t *testing.T) {
 	content := "Hello"
 
 	for i, r := range content {
-		result := pd.OnKeyRune(r)
+		result := pd.OnKeyRunes([]rune{r})
 		if result != "" {
 			t.Errorf("Expected no paste result for regular typing, got %q", result)
 		}
@@ -171,8 +171,8 @@ func TestPasteDetector_SingleLinePaste(t *testing.T) {
 	// Paste single line (no newline) - should not create placeholder
 	content := strings.Repeat("a", 150) // 150 chars, no newline
 
-	for _, r := range content {
-		pd.OnKeyRune(r)
+	for range content {
+		pd.OnKeyRunes([]rune{'a'})
 		time.Sleep(1 * time.Millisecond)
 	}
 
@@ -186,14 +186,14 @@ func TestPasteDetector_BoundaryConditions(t *testing.T) {
 
 	// Test with exactly minPasteChars - 1 (should not trigger)
 	for i := 0; i < minPasteChars-1; i++ {
-		result := pd.OnKeyRune('a')
+		result := pd.OnKeyRunes([]rune{'a'})
 		if result != "" {
 			t.Errorf("Should not trigger paste with %d chars", i+1)
 		}
 	}
 
 	// Add one more character (should trigger)
-	result := pd.OnKeyRune('a')
+	result := pd.OnKeyRunes([]rune{'a'})
 	if result == "" {
 		t.Error("Should trigger paste at minPasteChars threshold")
 	}
@@ -202,25 +202,36 @@ func TestPasteDetector_BoundaryConditions(t *testing.T) {
 func TestPasteDetector_TimeoutReset(t *testing.T) {
 	pd := NewPasteDetector()
 
-	// Add some characters quickly (less than threshold)
-	for i := 0; i < 30; i++ {
-		result := pd.OnKeyRune('a')
+	// Add some characters with timing > maxPasteInterval (slow typing)
+	for i := 0; i < 5; i++ {
+		result := pd.OnKeyRunes([]rune{'a'})
 		if result != "" {
-			t.Errorf("Should not trigger paste with %d chars", i+1)
+			t.Errorf("Should not trigger paste with slow typing, char %d", i+1)
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(60 * time.Millisecond) // > 50ms maxPasteInterval, so slow typing
 	}
 
-	// Wait longer than maxPasteInterval
-	time.Sleep(150 * time.Millisecond)
-
-	// Add more characters (starting fresh due to timeout)
-	for i := 0; i < 30; i++ {
-		result := pd.OnKeyRune('a')
-		// First 30 chars after timeout should not trigger
-		if i < 29 && result != "" {
-			t.Error("Should reset buffer after timeout, not accumulate")
+	// Now add characters quickly (fast paste)
+	// After slow typing, the buffer should be reset
+	// Fast typing should trigger paste detection after minPasteChars
+	triggered := false
+	for i := 0; i < 5; i++ {
+		result := pd.OnKeyRunes([]rune{'b'})
+		// Should trigger after minPasteChars (3)
+		if i >= minPasteChars-1 {
+			if result != "" {
+				triggered = true
+			}
+		} else {
+			// Before reaching threshold, should not trigger
+			if result != "" {
+				t.Errorf("Should not trigger paste before threshold, char %d, got %q", i+1, result)
+			}
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond) // < 50ms maxPasteInterval, fast typing
+	}
+
+	if !triggered {
+		t.Errorf("Should have detected paste during fast typing sequence")
 	}
 }

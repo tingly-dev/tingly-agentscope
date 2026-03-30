@@ -48,7 +48,11 @@ When reviewing code:
 5. Provide actionable feedback
 `
 
-	skillPath := filepath.Join(tmpDir, "code-review.md")
+	skillsDir := filepath.Join(tmpDir, "skills")
+	if err := os.MkdirAll(skillsDir, 0755); err != nil {
+		t.Fatalf("Failed to create skills dir: %v", err)
+	}
+	skillPath := filepath.Join(skillsDir, "code-review.md")
 	if err := os.WriteFile(skillPath, []byte(skillContent), 0644); err != nil {
 		t.Fatalf("Failed to write skill file: %v", err)
 	}
@@ -254,6 +258,12 @@ func TestSkillsIntegration_MultipleSkills(t *testing.T) {
 	}
 	defer os.RemoveAll(tmpDir)
 
+	// Create skills subdirectory
+	skillsDir := filepath.Join(tmpDir, "skills")
+	if err := os.MkdirAll(skillsDir, 0755); err != nil {
+		t.Fatalf("Failed to create skills dir: %v", err)
+	}
+
 	// Create multiple skill files
 	skills := []struct {
 		name        string
@@ -285,7 +295,7 @@ func TestSkillsIntegration_MultipleSkills(t *testing.T) {
 		skillContent += "---\n"
 		skillContent += skill.content
 
-		skillPath := filepath.Join(tmpDir, skill.name+".md")
+		skillPath := filepath.Join(tmpDir, "skills", skill.name+".md")
 		if err := os.WriteFile(skillPath, []byte(skillContent), 0644); err != nil {
 			t.Fatalf("Failed to write skill file %s: %v", skill.name, err)
 		}

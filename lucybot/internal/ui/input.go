@@ -164,7 +164,10 @@ func (i *Input) Value() string {
 // This should be called when submitting the query to ensure pasteboard content is included
 func (i *Input) GetValueForSubmit() string {
 	value := i.textarea.Value()
-	return i.resolvePlaceholders(value)
+	// First expand any tokens to display format
+	expanded := i.expandPlaceholders(value)
+	// Then resolve display format to actual content
+	return i.resolvePlaceholders(expanded)
 }
 
 // SetValue sets the input value
@@ -236,17 +239,28 @@ func (i *Input) isCursorOnLastLine() bool {
 }
 
 // ShouldHandleHistoryNavigation returns true if Up/Down should be handled for history navigation
-// For bash-style history, this should be true when input is a single line (no newlines)
+// For bash-style history:
+// - "up" should always be handled (to start browsing history or go to previous entry)
+// - "down" should only be handled if currently browsing history (to go to next entry)
 // If input has multiple lines, Up/Down should move cursor within the textarea, not navigate history
 func (i *Input) ShouldHandleHistoryNavigation(direction string) bool {
 	// Count newlines in the input
 	value := i.textarea.Value()
 	newlineCount := strings.Count(value, "\n")
 
-	// If input has no newlines (single line or empty), handle history navigation
-	// This matches bash behavior where Up/Down navigate command history
 	// If input has multiple lines, let textarea handle cursor movement
-	return newlineCount == 0
+	if newlineCount > 0 {
+		return false
+	}
+
+	// For single-line or empty input:
+	// - "up" should always be handled for history navigation
+	// - "down" should only be handled if currently browsing history
+	if direction == "up" {
+		return true
+	}
+	// direction == "down"
+	return i.history.IsBrowsing()
 }
 
 // IsPopupVisible returns true if any popup is visible

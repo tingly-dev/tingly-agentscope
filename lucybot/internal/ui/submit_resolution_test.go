@@ -117,10 +117,13 @@ func TestResolvePlaceholders(t *testing.T) {
 			// Run setup
 			tt.setup()
 
-			// Test resolution
-			result := input.resolvePlaceholders(tt.input)
+			// Set input value with token format
+			input.textarea.SetValue(tt.input)
+
+			// Test resolution using GetValueForSubmit (which handles the full process)
+			result := input.GetValueForSubmit()
 			if result != tt.expected {
-				t.Errorf("resolvePlaceholders(%q) = %q, want %q", tt.input, result, tt.expected)
+				t.Errorf("GetValueForSubmit() with input %q = %q, want %q", tt.input, result, tt.expected)
 			}
 		})
 	}

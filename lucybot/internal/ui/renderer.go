@@ -278,8 +278,16 @@ func (r *MessageRenderer) formatValue(value types.JSONSerializable) string {
 	case int:
 		return fmt.Sprintf("%d", v)
 	case []interface{}:
+		// Serialize arrays as JSON
+		if bytes, err := json.Marshal(v); err == nil {
+			return string(bytes)
+		}
 		return "[...]"
 	case map[string]interface{}:
+		// Serialize maps as JSON
+		if bytes, err := json.Marshal(v); err == nil {
+			return string(bytes)
+		}
 		return "{...}"
 	default:
 		return "..."

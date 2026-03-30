@@ -34,8 +34,9 @@ func TestRenderTextBlock(t *testing.T) {
 	}, types.RoleAssistant)
 
 	output := renderer.Render(msg)
-	if !strings.Contains(output, "Hello, world!") {
-		t.Errorf("Expected output to contain 'Hello, world!', got: %s", output)
+	strippedOutput := stripAnsiCodes(output)
+	if !strings.Contains(strippedOutput, "Hello, world!") {
+		t.Errorf("Expected output to contain 'Hello, world!', got: %s (stripped: %s)", output, strippedOutput)
 	}
 }
 
@@ -384,5 +385,147 @@ func TestRenderErrorBlockWithNewlines(t *testing.T) {
 	lines := strings.Split(strings.TrimRight(result, "\n"), "\n")
 	if len(lines) < 3 {
 		t.Errorf("Error with newlines should preserve them, got %d lines", len(lines))
+	}
+}
+
+func TestFormatValueComplexTypes(t *testing.T) {
+	renderer := NewMessageRenderer(80)
+
+	tests := []struct {
+		name     string
+		input    any
+		contains string // What the output should contain (not be equal to)
+	}{
+		{
+			name:     "string with spaces",
+			input:    "hello world",
+			contains: `"hello world"`,
+		},
+		{
+			name:     "simple string",
+			input:    "hello",
+			contains: "hello",
+		},
+		{
+			name:     "bool true",
+			input:    true,
+			contains: "true",
+		},
+		{
+			name:     "bool false",
+			input:    false,
+			contains: "false",
+		},
+		{
+			name:     "float",
+			input:    3.14,
+			contains: "3.14",
+		},
+		{
+			name:     "int",
+			input:    42,
+			contains: "42",
+		},
+		{
+			name: "array of strings",
+			input: []interface{}{"a", "b", "c"},
+			// Should be serialized as JSON array, not "[...]"
+			contains: `["a","b","c"]`,
+		},
+		{
+			name: "map with values",
+			input: map[string]interface{}{"key1": "value1", "key2": "value2"},
+			// Should be serialized as JSON object, not "{...}"
+			contains: `"key1":"value1"`,
+		},
+		{
+			name:     "null",
+			input:    nil,
+			contains: "null",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := renderer.formatValue(tt.input)
+			if !strings.Contains(result, tt.contains) {
+				t.Errorf("formatValue(%v) = %q, want to contain %q", tt.input, result, tt.contains)
+			}
+		})
+	}
+}
+
+func TestToolCallWithComplexKwargs(t *testing.T) {
+	renderer := NewMessageRenderer(80)
+
+	// Create a tool use block with complex kwargs (like bash command)
+	toolBlock := &message.ToolUseBlock{
+		ID:   "tool_1",
+		Name: "bash",
+		Input: map[string]any{
+			"command": "ls -la",
+			"env":     map[string]any{"PATH": "/usr/bin"},
+			"args":    []interface{}{"-a", "-l"},
+		},
+	}
+
+	var sb strings.Builder
+	renderer.renderToolUseBlock(&sb, toolBlock)
+	result := sb.String()
+
+	// The rendered output should contain the actual values, not "{...}" or "[...]"
+	if strings.Contains(result, "{...}") {
+		t.Errorf("Tool call should not contain elided map {...}, got: %s", result)
+	}
+	if strings.Contains(result, "[...]") {
+		t.Errorf("Tool call should not contain elided array [...], got: %s", result)
+	}
+
+	// Should contain actual values
+	if !strings.Contains(result, "ls -la") {
+		t.Errorf("Tool call should contain command value, got: %s", result)
+	}
+
+	// Should contain JSON-encoded values for complex types
+	// For maps like {"PATH": "/usr/bin"}, it should be JSON encoded
+	if !strings.Contains(result, "PATH") && !strings.Contains(result, "/usr/bin") {
+		t.Errorf("Tool call should contain env map values, got: %s", result)
+	}
+}
+
+// TestBashToolCallRendering tests the actual scenario from the bug report
+// where bash tool calls with kwargs were being elided to "kwargs: {...}"
+func TestBashToolCallRendering(t *testing.T) {
+	renderer := NewMessageRenderer(80)
+
+	// Simulate a bash tool call with kwargs
+	toolBlock := &message.ToolUseBlock{
+		ID:   "bash_123",
+		Name: "bash",
+		Input: map[string]any{
+			"command": "find . -name '*.go' -type f",
+		},
+	}
+
+	var sb strings.Builder
+	renderer.renderToolUseBlock(&sb, toolBlock)
+	result := sb.String()
+
+	// Clean ANSI codes for testing
+	cleanResult := stripAnsiCodes(result)
+
+	// The bug was that it would render as "bash(kwargs: {...})"
+	if strings.Contains(cleanResult, "{...}") {
+		t.Errorf("Bash tool call should not contain elided {...} placeholder, got: %s", cleanResult)
+	}
+
+	// Should contain the actual command
+	if !strings.Contains(cleanResult, "find . -name '*.go' -type f") {
+		t.Errorf("Bash tool call should contain the command, got: %s", cleanResult)
+	}
+
+	// Verify format: bash(command: "find...")
+	if !strings.Contains(cleanResult, "command:") {
+		t.Errorf("Bash tool call should have 'command:' parameter, got: %s", cleanResult)
 	}
 }

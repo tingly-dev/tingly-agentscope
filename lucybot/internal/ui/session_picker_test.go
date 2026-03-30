@@ -164,7 +164,7 @@ func TestSessionItem(t *testing.T) {
 				Name:      "My Session",
 				ID:        "123",
 			}},
-			wantTitle: "test-agent - My Session",
+			wantTitle: "My Session",
 		},
 		{
 			name: "without agent name",
@@ -188,7 +188,7 @@ func TestSessionItem(t *testing.T) {
 				Name:      "This is a very long session name that should be truncated to fit within the picker window because it exceeds the maximum length",
 				ID:        "123",
 			}},
-			wantTitle: "test-agent - This is a very long session name that should...",
+			wantTitle: "This is a very long session name that should be truncated...",
 		},
 		{
 			name: "with exactly 60 chars in total (after truncation)",
@@ -197,7 +197,7 @@ func TestSessionItem(t *testing.T) {
 				Name:      "1234567890123456789012345678901234567890123456789012345678",
 				ID:        "123",
 			}},
-			wantTitle: "test-agent - 12345678901234567890123456789012345678901234...",
+			wantTitle: "1234567890123456789012345678901234567890123456789012345678",
 		},
 	}
 

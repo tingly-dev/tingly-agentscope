@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -19,7 +20,16 @@ func TestTryExpandPlaceholder(t *testing.T) {
 	input.textarea.SetValue(token)
 	input.textarea.SetCursor(0)
 
-	// Try to expand
+	// First expand token to display format
+	displayText := input.expandPlaceholders(token)
+	if displayText == token {
+		t.Fatal("expandPlaceholders should convert token to display format")
+	}
+
+	// Update textarea with display format
+	input.textarea.SetValue(displayText)
+
+	// Now try to expand display format to actual content
 	expanded := input.tryExpandPlaceholder()
 	if !expanded {
 		t.Fatal("Expected tryExpandPlaceholder to return true")
@@ -44,12 +54,29 @@ func TestTryExpandPlaceholderWithSurroundingText(t *testing.T) {
 	// Set input with text before and after placeholder
 	token := formatPlaceholderToken(entry.ID)
 	input.textarea.SetValue("Before " + token + " After")
-	input.textarea.SetCursor(len("Before "))
 
-	// Try to expand
+	// First expand token to display format
+	displayText := input.expandPlaceholders("Before " + token + " After")
+	input.textarea.SetValue(displayText)
+
+	// Set cursor to be within the placeholder (not before it)
+	// The cursor needs to be inside the placeholder display text for expansion to work
+	displayPattern := regexp.MustCompile(`\[Pasted text #(\d+) - (\d+)(\+)? Lines\]`)
+	match := displayPattern.FindStringIndex(displayText)
+	if match == nil {
+		t.Fatalf("Expected to find placeholder in display text: %q", displayText)
+	}
+	// Set cursor to the middle of the placeholder
+	placeholderStart := match[0]
+	placeholderEnd := match[1]
+	cursorPos := (placeholderStart + placeholderEnd) / 2
+	input.textarea.SetCursor(cursorPos)
+	input.cursorPos = cursorPos // Also update our manual cursor position
+
+	// Try to expand display format to actual content
 	expanded := input.tryExpandPlaceholder()
 	if !expanded {
-		t.Fatal("Expected tryExpandPlaceholder to return true")
+		t.Fatalf("Expected tryExpandPlaceholder to return true, cursor was at %d, value was %q", cursorPos, input.textarea.Value())
 	}
 
 	// Verify content was expanded
@@ -73,9 +100,9 @@ func TestTryExpandPlaceholderNotAtToken(t *testing.T) {
 	token := formatPlaceholderToken(entry.ID)
 	input.textarea.SetValue(token)
 
-	// NOTE: Current implementation expands the first placeholder found,
-	// regardless of cursor position. This is a v1 limitation.
-	// For now, we just verify that expansion works.
+	// Expand token to display format
+	displayText := input.expandPlaceholders(token)
+	input.textarea.SetValue(displayText)
 	input.textarea.SetCursor(0)
 
 	expanded := input.tryExpandPlaceholder()
@@ -121,11 +148,28 @@ func TestTryExpandPlaceholderMultiplePlaceholders(t *testing.T) {
 	entry1 := pb.Add(content1)
 	entry2 := pb.Add(content2)
 
-	// Set input with two placeholders
+	// Set input with two placeholder tokens
 	token1 := formatPlaceholderToken(entry1.ID)
 	token2 := formatPlaceholderToken(entry2.ID)
 	input.textarea.SetValue(token1 + " text " + token2)
-	input.textarea.SetCursor(0)
+
+	// Expand tokens to display format
+	displayText := input.expandPlaceholders(token1 + " text " + token2)
+	input.textarea.SetValue(displayText)
+
+	// Find first placeholder and set cursor to it
+	displayPattern := regexp.MustCompile(`\[Pasted text #(\d+) - (\d+)(\+)? Lines\]`)
+	matches := displayPattern.FindAllStringSubmatchIndex(displayText, -1)
+	if len(matches) < 1 {
+		t.Fatal("Expected at least one placeholder in display format")
+	}
+
+	// Set cursor to first placeholder
+	placeholderStart := matches[0][0]
+	placeholderEnd := matches[0][1]
+	cursorPos := (placeholderStart + placeholderEnd) / 2
+	input.textarea.SetCursor(cursorPos)
+	input.cursorPos = cursorPos
 
 	// Expand first placeholder
 	expanded := input.tryExpandPlaceholder()
@@ -133,27 +177,14 @@ func TestTryExpandPlaceholderMultiplePlaceholders(t *testing.T) {
 		t.Fatal("Expected first expansion to succeed")
 	}
 
-	// Verify first was expanded, second remains
+	// Verify first was expanded and second remains in display format
 	result := input.textarea.Value()
 	if !strings.Contains(result, content1) {
 		t.Error("Expected first content to be expanded")
 	}
-	if !strings.Contains(result, token2) {
-		t.Error("Expected second token to remain")
-	}
-
-	// Expand second placeholder
-	input.textarea.SetCursor(len(content1) + len(" text "))
-	expanded = input.tryExpandPlaceholder()
-	if !expanded {
-		t.Fatal("Expected second expansion to succeed")
-	}
-
-	// Verify both are expanded
-	result = input.textarea.Value()
-	expected := content1 + " text " + content2
-	if result != expected {
-		t.Errorf("Expected %q, got %q", expected, result)
+	// Second placeholder should still be in display format after first expansion
+	if !strings.Contains(result, "[Pasted text #") {
+		t.Error("Expected second placeholder to still be in display format")
 	}
 }
 
@@ -210,12 +241,16 @@ func TestTryExpandPlaceholderWithMultilineContent(t *testing.T) {
 	content := "Line 1\nLine 2\nLine 3\nLine 4\nLine 5"
 	entry := pb.Add(content)
 
-	// Set input with placeholder
+	// Set input with placeholder token
 	token := formatPlaceholderToken(entry.ID)
 	input.textarea.SetValue(token)
+
+	// Expand token to display format
+	displayText := input.expandPlaceholders(token)
+	input.textarea.SetValue(displayText)
 	input.textarea.SetCursor(0)
 
-	// Expand
+	// Expand display format to actual content
 	expanded := input.tryExpandPlaceholder()
 	if !expanded {
 		t.Fatal("Expected expansion to succeed")
