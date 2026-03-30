@@ -1,5 +1,7 @@
 package subagent
 
+import "fmt"
+
 // SubagentConfig defines configuration for a subagent
 type SubagentConfig struct {
 	// Name is the identifier for this subagent configuration
@@ -30,14 +32,31 @@ type SubagentConfig struct {
 // DefaultSubagentConfig returns default configuration
 func DefaultSubagentConfig() *SubagentConfig {
 	return &SubagentConfig{
-		Model:          "inherit",
-		MaxTurns:       50,
-		TimeoutSeconds: 900, // 15 minutes
+		Model:           "inherit",
+		MaxTurns:        50,
+		TimeoutSeconds:  900,              // 15 minutes
 		DisallowedTools: []string{"task"}, // Prevent recursive nesting
 	}
 }
 
-// Clone creates a copy with optional overrides
+// Validate validates the subagent configuration
+func (c *SubagentConfig) Validate() error {
+	if c.MaxTurns <= 0 {
+		return fmt.Errorf("max_turns must be positive")
+	}
+	if c.TimeoutSeconds <= 0 {
+		return fmt.Errorf("timeout_seconds must be positive")
+	}
+	return nil
+}
+
+// Clone creates a copy with optional overrides.
+//
+// Note: This method uses type assertions for slice fields (tools, disallowed_tools).
+// When the overrides map comes from JSON unmarshaling, the slice types will be
+// []interface{} rather than []string, causing the type assertions to fail.
+// In such cases, you'll need to manually convert []interface{} to []string before
+// calling Clone(), or use JSON marshaling/unmarshaling for a complete deep copy.
 func (c *SubagentConfig) Clone(overrides map[string]interface{}) *SubagentConfig {
 	// Deep copy slices to prevent mutation
 	var toolsCopy []string

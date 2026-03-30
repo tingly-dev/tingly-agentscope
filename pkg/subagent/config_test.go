@@ -15,6 +15,66 @@ func TestDefaultSubagentConfig(t *testing.T) {
 	assert.Contains(t, config.DisallowedTools, "task")
 }
 
+func TestSubagentConfigValidate_ValidConfig(t *testing.T) {
+	config := DefaultSubagentConfig()
+
+	err := config.Validate()
+
+	assert.NoError(t, err)
+}
+
+func TestSubagentConfigValidate_ZeroMaxTurns(t *testing.T) {
+	config := DefaultSubagentConfig()
+	config.MaxTurns = 0
+
+	err := config.Validate()
+
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "max_turns must be positive")
+}
+
+func TestSubagentConfigValidate_NegativeMaxTurns(t *testing.T) {
+	config := DefaultSubagentConfig()
+	config.MaxTurns = -10
+
+	err := config.Validate()
+
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "max_turns must be positive")
+}
+
+func TestSubagentConfigValidate_ZeroTimeoutSeconds(t *testing.T) {
+	config := DefaultSubagentConfig()
+	config.TimeoutSeconds = 0
+
+	err := config.Validate()
+
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "timeout_seconds must be positive")
+}
+
+func TestSubagentConfigValidate_NegativeTimeoutSeconds(t *testing.T) {
+	config := DefaultSubagentConfig()
+	config.TimeoutSeconds = -60
+
+	err := config.Validate()
+
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "timeout_seconds must be positive")
+}
+
+func TestSubagentConfigValidate_BothInvalid(t *testing.T) {
+	config := DefaultSubagentConfig()
+	config.MaxTurns = 0
+	config.TimeoutSeconds = -60
+
+	err := config.Validate()
+
+	assert.Error(t, err)
+	// Should report the first error encountered
+	assert.Contains(t, err.Error(), "max_turns must be positive")
+}
+
 func TestSubagentConfigClone(t *testing.T) {
 	original := &SubagentConfig{
 		Name:         "test",
@@ -122,8 +182,8 @@ func TestSubagentConfigClone_NoOverrides(t *testing.T) {
 
 func TestSubagentConfigClone_NilSlices(t *testing.T) {
 	original := &SubagentConfig{
-		Name:     "test",
-		Tools:    nil,
+		Name:            "test",
+		Tools:           nil,
 		DisallowedTools: nil,
 	}
 
