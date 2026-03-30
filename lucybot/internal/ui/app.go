@@ -205,13 +205,50 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case SessionPickerCloseMsg:
 			a.sessionPicker = nil
 			return a, nil
+
+		case ReloadPickerMsg:
+			// Reload the session picker with updated sessions
+			a.sessionPicker = newSessionPicker(msg.Sessions, a.agent.GetSessionManager())
+			pickerHeight := a.height - 6
+			if pickerHeight < 5 {
+				pickerHeight = 5
+			}
+			a.sessionPicker.list.SetSize(a.width, pickerHeight)
+			return a, nil
 		}
 
-		// Update picker
-		var cmd tea.Cmd
+		// Update picker and handle any commands it returns
 		model, cmd := a.sessionPicker.Update(msg)
 		a.sessionPicker = model.(*sessionPickerModel)
-		return a, cmd
+
+		// Check if the picker returned a command (for deletion)
+		if cmd != nil {
+			return a, func() tea.Msg {
+				resultMsg := cmd()
+				// If the command returned a SessionDeletedMsg, handle the deletion
+				if deletedMsg, ok := resultMsg.(SessionDeletedMsg); ok {
+					if a.agent == nil || a.agent.GetSessionManager() == nil {
+						return SystemMsg{Content: "Session manager not available"}
+					}
+
+					mgr := a.agent.GetSessionManager()
+					if err := mgr.Delete(deletedMsg.SessionID); err != nil {
+						return SystemMsg{Content: fmt.Sprintf("Failed to delete session: %v", err)}
+					}
+
+					// Reload sessions
+					sessions, err := mgr.List()
+					if err != nil {
+						return SystemMsg{Content: fmt.Sprintf("Failed to list sessions: %v", err)}
+					}
+
+					return ReloadPickerMsg{Sessions: sessions}
+				}
+				return resultMsg
+			}
+		}
+
+		return a, nil
 	}
 
 	switch msg := msg.(type) {
@@ -422,39 +459,6 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.sessionPicker = newSessionPicker(msg.Sessions, a.agent.GetSessionManager())
 		// Set initial size for the picker
 		pickerHeight := a.height - 6 // Leave room for title and hint
-		if pickerHeight < 5 {
-			pickerHeight = 5
-		}
-		a.sessionPicker.list.SetSize(a.width, pickerHeight)
-		return a, nil
-
-	case SessionDeletedMsg:
-		// Handle session deletion
-		return a, func() tea.Msg {
-			// Get session manager to delete the session
-			if a.agent == nil || a.agent.GetSessionManager() == nil {
-				return SystemMsg{Content: "Session manager not available"}
-			}
-
-			mgr := a.agent.GetSessionManager()
-			if err := mgr.Delete(msg.SessionID); err != nil {
-				return SystemMsg{Content: fmt.Sprintf("Failed to delete session: %v", err)}
-			}
-
-			// Reload sessions and show picker again
-			sessions, err := mgr.List()
-			if err != nil {
-				return SystemMsg{Content: fmt.Sprintf("Failed to list sessions: %v", err)}
-			}
-
-			// Return a message that contains both the deletion confirmation and new sessions
-			return ReloadPickerMsg{Sessions: sessions}
-		}
-
-	case ReloadPickerMsg:
-		// Reload the session picker with updated sessions
-		a.sessionPicker = newSessionPicker(msg.Sessions, a.agent.GetSessionManager())
-		pickerHeight := a.height - 6
 		if pickerHeight < 5 {
 			pickerHeight = 5
 		}

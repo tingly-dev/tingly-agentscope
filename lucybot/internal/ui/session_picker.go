@@ -100,6 +100,7 @@ func (m *sessionPickerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.deleteConfirm = false
 					m.selectedID = ""
 					m.confirmChoice = 0
+					// Return immediately with the deletion command - don't let list handle this key
 					return m, func() tea.Msg {
 						return SessionDeletedMsg{SessionID: sessionID}
 					}
@@ -108,6 +109,7 @@ func (m *sessionPickerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.deleteConfirm = false
 				m.selectedID = ""
 				m.confirmChoice = 0
+				// Return immediately to prevent list from handling this key
 				return m, nil
 			case tea.KeyEsc:
 				// Cancel deletion
