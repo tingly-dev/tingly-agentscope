@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/tingly-dev/tingly-agentscope/pkg/message"
+	"github.com/tingly-dev/tingly-agentscope/pkg/types"
 )
 
 // Recorder records agent messages to session storage
@@ -21,15 +22,18 @@ type Recorder struct {
 	sessionName string
 	firstQuery  string // First user query for session ID generation
 	initialized bool   // True when header has been written
+	// Buffer messages before first user message for session ID generation
+	messageBuffer []JSONLMessage
 }
 
 // NewRecorder creates a new session recorder
 func NewRecorder(store Store, agentName, workingDir, modelName string) *Recorder {
 	return &Recorder{
-		store:      store,
-		agentName:  agentName,
-		workingDir: workingDir,
-		modelName:  modelName,
+		store:         store,
+		agentName:     agentName,
+		workingDir:    workingDir,
+		modelName:     modelName,
+		messageBuffer: []JSONLMessage{},
 	}
 }
 
@@ -39,6 +43,7 @@ func (r *Recorder) Initialize(sessionID, name string) error {
 	r.sessionID = sessionID
 	r.sessionName = name
 	r.initialized = false
+	r.messageBuffer = []JSONLMessage{} // Reset buffer
 	return nil
 }
 
@@ -60,6 +65,9 @@ func (r *Recorder) SetSessionID(sessionID, name string) {
 		// New session - reset so new session file is created on next message
 		r.initialized = false
 	}
+
+	// Reset message buffer when switching sessions
+	r.messageBuffer = []JSONLMessage{}
 }
 
 // ensureInitialized writes the session header if not already done
@@ -98,43 +106,6 @@ func (r *Recorder) ensureInitialized() error {
 
 // RecordMessage appends a message to the session
 func (r *Recorder) RecordMessage(ctx context.Context, sessionID string, msg *message.Msg) error {
-	// Generate session ID on first message (lazy initialization)
-	// Generate for any role if not already set, to avoid empty sessionID
-	if r.sessionID == "" && sessionID == "" {
-		// Extract content for session ID generation
-		content := msg.GetTextContent()
-		if content == "" {
-			// For non-text messages, serialize to JSON
-			if msg.Content != nil {
-				if bytes, err := json.Marshal(msg.Content); err == nil {
-					content = string(bytes)
-				} else {
-					content = fmt.Sprintf("%v", msg.Content)
-				}
-			}
-		}
-
-		// Generate session ID from agent name and first message content
-		r.sessionID = GenerateSessionID(r.agentName, content)
-		r.firstQuery = content
-		r.sessionName = "" // Will be set by caller if needed
-
-		// Write header now that we have an ID
-		if err := r.ensureInitialized(); err != nil {
-			return fmt.Errorf("failed to initialize session: %w", err)
-		}
-
-		// Use the generated session ID for recording
-		sessionID = r.sessionID
-	}
-
-	// Ensure session header is written on first message
-	if !r.initialized {
-		if err := r.ensureInitialized(); err != nil {
-			return err
-		}
-	}
-
 	// Convert to JSONL message
 	content := msg.GetTextContent()
 	if content == "" {
@@ -159,27 +130,55 @@ func (r *Recorder) RecordMessage(ctx context.Context, sessionID string, msg *mes
 		Timestamp: time.Now(),
 	}
 
-	// Use JSONLStore's SaveMessage if available
-	if jsonlStore, ok := r.store.(*JSONLStore); ok {
-		return jsonlStore.SaveMessage(sessionID, jsonlMsg)
+	// Case 1: Session already has an ID (explicitly set or previously generated)
+	if r.sessionID != "" || sessionID != "" {
+		// Use the provided sessionID if set, otherwise use the internal one
+		if sessionID != "" {
+			r.sessionID = sessionID
+		} else {
+			sessionID = r.sessionID
+		}
+
+		// Ensure session header is written
+		if !r.initialized {
+			if err := r.ensureInitialized(); err != nil {
+				return err
+			}
+		}
+
+		// Record the message directly
+		return r.recordMessage(sessionID, jsonlMsg)
 	}
 
-	// Fallback to full session save
-	session, err := r.store.Load(sessionID)
-	if err != nil {
-		return fmt.Errorf("failed to load session: %w", err)
+	// Case 2: No session ID yet - wait for first user message to generate it
+	if msg.Role == types.RoleUser {
+		// First user message - generate session ID and flush buffer
+		r.firstQuery = content
+		r.sessionID = GenerateSessionID(r.agentName, content)
+		r.sessionName = "" // Will be set by caller if needed
+
+		// Write header now that we have an ID
+		if err := r.ensureInitialized(); err != nil {
+			return fmt.Errorf("failed to initialize session: %w", err)
+		}
+
+		// Write all buffered messages first
+		for _, bufferedMsg := range r.messageBuffer {
+			if err := r.recordMessage(r.sessionID, bufferedMsg); err != nil {
+				return fmt.Errorf("failed to write buffered message: %w", err)
+			}
+		}
+
+		// Clear the buffer
+		r.messageBuffer = []JSONLMessage{}
+
+		// Now write the current user message
+		return r.recordMessage(r.sessionID, jsonlMsg)
 	}
 
-	session.Messages = append(session.Messages, Message{
-		Role:      string(msg.Role),
-		Content:   content,
-		Timestamp: jsonlMsg.Timestamp,
-	})
-
-	session.UpdatedAt = time.Now()
-	session.LastMessage = content
-
-	return r.store.Save(session)
+	// Case 3: Non-user message before session ID - buffer it
+	r.messageBuffer = append(r.messageBuffer, jsonlMsg)
+	return nil
 }
 
 // RecordQuery records a user query to the session
@@ -220,4 +219,41 @@ func (r *Recorder) RecordQuery(ctx context.Context, sessionID string, query stri
 // This is useful for lazy-generated session IDs to retrieve the generated value
 func (r *Recorder) GetSessionID() string {
 	return r.sessionID
+}
+
+// recordMessage writes a JSONLMessage to the session
+func (r *Recorder) recordMessage(sessionID string, jsonlMsg JSONLMessage) error {
+	// Use JSONLStore's SaveMessage if available
+	if jsonlStore, ok := r.store.(*JSONLStore); ok {
+		return jsonlStore.SaveMessage(sessionID, jsonlMsg)
+	}
+
+	// Fallback to full session save
+	session, err := r.store.Load(sessionID)
+	if err != nil {
+		return fmt.Errorf("failed to load session: %w", err)
+	}
+
+	session.Messages = append(session.Messages, Message{
+		Role:      jsonlMsg.Role,
+		Content:   jsonlMsg.Content,
+		Timestamp: jsonlMsg.Timestamp,
+		Name:      jsonlMsg.Name,
+		Metadata:  jsonlMsg.Metadata,
+	})
+
+	session.UpdatedAt = time.Now()
+	if jsonlMsg.Content != nil {
+		// Convert content to string for LastMessage
+		if str, ok := jsonlMsg.Content.(string); ok {
+			session.LastMessage = str
+		} else {
+			// For structured content, serialize to JSON
+			if bytes, err := json.Marshal(jsonlMsg.Content); err == nil {
+				session.LastMessage = string(bytes)
+			}
+		}
+	}
+
+	return r.store.Save(session)
 }

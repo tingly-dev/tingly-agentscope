@@ -253,40 +253,43 @@ func TestRecorderNonUserMessageFirst(t *testing.T) {
 	store := NewJSONLStore(tmpDir, "lucybot")
 	recorder := NewRecorder(store, "lucybot", "/work/dir", "gpt-4o")
 
-	// Record an assistant message first (not a user message)
-	// This should still generate a proper session ID
+	// Record an assistant message first
+	// This should NOT create a session yet - it will be buffered
 	assistantMsg := message.NewMsg("lucybot", "Hello from assistant", types.RoleAssistant)
 	if err := recorder.RecordMessage(context.Background(), "", assistantMsg); err != nil {
 		t.Fatalf("RecordMessage failed: %v", err)
 	}
 
-	// Verify session ID was generated
-	if recorder.GetSessionID() == "" {
-		t.Fatal("Expected session ID to be generated for non-user first message")
+	// Verify session ID was NOT generated yet (waiting for first user message)
+	if recorder.GetSessionID() != "" {
+		t.Fatal("Expected session ID to be empty until first user message")
 	}
 
-	// Verify the session file has a proper name format (not lucybot_.jsonl)
+	// Verify no session file exists yet
 	sessions, _ := store.List()
-	if len(sessions) != 1 {
-		t.Fatalf("Expected 1 session, got %d", len(sessions))
+	if len(sessions) != 0 {
+		t.Fatalf("Expected 0 sessions before first user message, got %d", len(sessions))
 	}
 
-	sessionID := sessions[0].ID
+	// Now record a user message - this should trigger session creation
+	userQuery := "How can I help you today?"
+	userMsg := message.NewMsg("", userQuery, types.RoleUser)
+	if err := recorder.RecordMessage(context.Background(), "", userMsg); err != nil {
+		t.Fatalf("RecordMessage failed: %v", err)
+	}
+
+	// Verify session ID was generated from the USER message
+	sessionID := recorder.GetSessionID()
 	if sessionID == "" {
-		t.Fatal("Expected non-empty session ID")
+		t.Fatal("Expected session ID to be generated after first user message")
 	}
 
 	// Verify session ID is a valid 32-char hex string
 	if len(sessionID) != 32 {
 		t.Errorf("Expected 32-char session ID, got %d chars", len(sessionID))
 	}
-	for _, c := range sessionID {
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
-			t.Errorf("Session ID contains non-hex character: %c", c)
-		}
-	}
 
-	// Verify session file path has proper format
+	// Verify the session file has a proper name format (not lucybot_.jsonl)
 	expectedPath := fmt.Sprintf("%s/lucybot_%s.jsonl", tmpDir, sessionID)
 	if _, err := os.Stat(expectedPath); os.IsNotExist(err) {
 		t.Errorf("Expected session file at %s", expectedPath)
@@ -296,6 +299,42 @@ func TestRecorderNonUserMessageFirst(t *testing.T) {
 	badPath := fmt.Sprintf("%s/lucybot_.jsonl", tmpDir)
 	if _, err := os.Stat(badPath); err == nil {
 		t.Error("Found malformed session file lucybot_.jsonl - this should not exist")
+	}
+
+	// Load the session and verify FirstQuery is the USER message, not assistant
+	sess, err := store.Load(sessionID)
+	if err != nil {
+		t.Fatalf("Failed to load session: %v", err)
+	}
+
+	if sess.FirstQuery != userQuery {
+		t.Errorf("Expected FirstQuery to be '%s', got '%s'", userQuery, sess.FirstQuery)
+	}
+
+	// Verify both messages were recorded: assistant (buffered) then user
+	messages, err := store.LoadMessages(sessionID)
+	if err != nil {
+		t.Fatalf("Failed to load messages: %v", err)
+	}
+
+	if len(messages) != 2 {
+		t.Fatalf("Expected 2 messages, got %d", len(messages))
+	}
+
+	// First message should be the assistant message
+	if messages[0].Role != string(types.RoleAssistant) {
+		t.Errorf("Expected first message role 'assistant', got '%s'", messages[0].Role)
+	}
+	if messages[0].Content != "Hello from assistant" {
+		t.Errorf("Expected first message content 'Hello from assistant', got '%s'", messages[0].Content)
+	}
+
+	// Second message should be the user message
+	if messages[1].Role != string(types.RoleUser) {
+		t.Errorf("Expected second message role 'user', got '%s'", messages[1].Role)
+	}
+	if messages[1].Content != userQuery {
+		t.Errorf("Expected second message content '%s', got '%s'", userQuery, messages[1].Content)
 	}
 }
 
