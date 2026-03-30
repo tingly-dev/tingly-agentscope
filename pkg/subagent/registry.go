@@ -34,11 +34,25 @@ func GetRegistry() *Registry {
 
 // Register adds a subagent configuration
 func (r *Registry) Register(config *SubagentConfig) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	if config == nil {
+		return fmt.Errorf("config cannot be nil")
+	}
 
 	if config.Name == "" {
 		return fmt.Errorf("subagent name cannot be empty")
+	}
+
+	// Validate the config
+	if err := config.Validate(); err != nil {
+		return fmt.Errorf("invalid config for %q: %w", config.Name, err)
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	// Check for duplicates
+	if _, exists := r.configs[config.Name]; exists {
+		return fmt.Errorf("subagent %q already registered", config.Name)
 	}
 
 	r.configs[config.Name] = config
@@ -57,6 +71,15 @@ func (r *Registry) Get(name string) (*SubagentConfig, bool) {
 
 	// Return a copy to prevent mutation
 	return config.Clone(nil), true
+}
+
+// Has checks if a subagent configuration exists
+func (r *Registry) Has(name string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	_, ok := r.configs[name]
+	return ok
 }
 
 // List returns all registered subagent names
