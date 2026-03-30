@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/tingly-dev/tingly-agentscope/pkg/message"
-	"github.com/tingly-dev/tingly-agentscope/pkg/types"
 )
 
 // Recorder records agent messages to session storage
@@ -99,8 +98,9 @@ func (r *Recorder) ensureInitialized() error {
 
 // RecordMessage appends a message to the session
 func (r *Recorder) RecordMessage(ctx context.Context, sessionID string, msg *message.Msg) error {
-	// Generate session ID on first user message (lazy initialization)
-	if r.sessionID == "" && sessionID == "" && msg.Role == types.RoleUser {
+	// Generate session ID on first message (lazy initialization)
+	// Generate for any role if not already set, to avoid empty sessionID
+	if r.sessionID == "" && sessionID == "" {
 		// Extract content for session ID generation
 		content := msg.GetTextContent()
 		if content == "" {
@@ -114,7 +114,7 @@ func (r *Recorder) RecordMessage(ctx context.Context, sessionID string, msg *mes
 			}
 		}
 
-		// Generate session ID from agent name and first query
+		// Generate session ID from agent name and first message content
 		r.sessionID = GenerateSessionID(r.agentName, content)
 		r.firstQuery = content
 		r.sessionName = "" // Will be set by caller if needed

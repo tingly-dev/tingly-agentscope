@@ -248,6 +248,57 @@ func TestRecorderSetSessionIDForNewSession(t *testing.T) {
 	}
 }
 
+func TestRecorderNonUserMessageFirst(t *testing.T) {
+	tmpDir := t.TempDir()
+	store := NewJSONLStore(tmpDir, "lucybot")
+	recorder := NewRecorder(store, "lucybot", "/work/dir", "gpt-4o")
+
+	// Record an assistant message first (not a user message)
+	// This should still generate a proper session ID
+	assistantMsg := message.NewMsg("lucybot", "Hello from assistant", types.RoleAssistant)
+	if err := recorder.RecordMessage(context.Background(), "", assistantMsg); err != nil {
+		t.Fatalf("RecordMessage failed: %v", err)
+	}
+
+	// Verify session ID was generated
+	if recorder.GetSessionID() == "" {
+		t.Fatal("Expected session ID to be generated for non-user first message")
+	}
+
+	// Verify the session file has a proper name format (not lucybot_.jsonl)
+	sessions, _ := store.List()
+	if len(sessions) != 1 {
+		t.Fatalf("Expected 1 session, got %d", len(sessions))
+	}
+
+	sessionID := sessions[0].ID
+	if sessionID == "" {
+		t.Fatal("Expected non-empty session ID")
+	}
+
+	// Verify session ID is a valid 32-char hex string
+	if len(sessionID) != 32 {
+		t.Errorf("Expected 32-char session ID, got %d chars", len(sessionID))
+	}
+	for _, c := range sessionID {
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			t.Errorf("Session ID contains non-hex character: %c", c)
+		}
+	}
+
+	// Verify session file path has proper format
+	expectedPath := fmt.Sprintf("%s/lucybot_%s.jsonl", tmpDir, sessionID)
+	if _, err := os.Stat(expectedPath); os.IsNotExist(err) {
+		t.Errorf("Expected session file at %s", expectedPath)
+	}
+
+	// Verify the bad format file doesn't exist
+	badPath := fmt.Sprintf("%s/lucybot_.jsonl", tmpDir)
+	if _, err := os.Stat(badPath); err == nil {
+		t.Error("Found malformed session file lucybot_.jsonl - this should not exist")
+	}
+}
+
 func TestRecorderSessionNameFallsBackToFirstQuery(t *testing.T) {
 	tmpDir := t.TempDir()
 	store := NewJSONLStore(tmpDir, "lucybot")
