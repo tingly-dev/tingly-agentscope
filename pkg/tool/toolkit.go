@@ -936,3 +936,84 @@ func createBasicSchema(options *RegisterOptions) (*model.ToolDefinition, error) 
 		},
 	}, nil
 }
+
+// FilteredToolset represents a filtered view of tools
+type FilteredToolset struct {
+	toolkit   *Toolkit
+	allowlist map[string]bool
+	denylist  map[string]bool
+}
+
+// Filtered creates a filtered view of the toolkit
+// - allowlist: if non-empty, only these tools are included
+// - denylist: these tools are excluded (applied after allowlist)
+func (t *Toolkit) Filtered(allowlist []string, denylist []string) *FilteredToolset {
+	allowSet := make(map[string]bool)
+	for _, name := range allowlist {
+		allowSet[name] = true
+	}
+
+	denySet := make(map[string]bool)
+	for _, name := range denylist {
+		denySet[name] = true
+	}
+
+	return &FilteredToolset{
+		toolkit:   t,
+		allowlist: allowSet,
+		denylist:  denySet,
+	}
+}
+
+// shouldIncludeTool determines if a tool should be included based on filters
+func (f *FilteredToolset) shouldIncludeTool(toolName string) bool {
+	// Check denylist first (exclude if in denylist)
+	if f.denylist[toolName] {
+		return false
+	}
+
+	// If allowlist is empty, include all tools (except denylist)
+	if len(f.allowlist) == 0 {
+		return true
+	}
+
+	// Only include if in allowlist
+	return f.allowlist[toolName]
+}
+
+// List returns tool names that pass the filter
+func (f *FilteredToolset) List() []string {
+	f.toolkit.mu.RLock()
+	defer f.toolkit.mu.RUnlock()
+
+	var result []string
+	for name := range f.toolkit.tools {
+		if f.shouldIncludeTool(name) {
+			result = append(result, name)
+		}
+	}
+	return result
+}
+
+// GetSchemas returns JSON schemas for tools that pass the filter
+func (f *FilteredToolset) GetSchemas() []model.ToolDefinition {
+	f.toolkit.mu.RLock()
+	defer f.toolkit.mu.RUnlock()
+
+	var schemas []model.ToolDefinition
+
+	for _, tool := range f.toolkit.tools {
+		if !f.shouldIncludeTool(tool.Name) {
+			continue
+		}
+
+		// Also check if the tool's group is active
+		if tool.Group == "basic" {
+			schemas = append(schemas, tool.JSONSchema)
+		} else if group, exists := f.toolkit.groups[tool.Group]; exists && group.Active {
+			schemas = append(schemas, tool.JSONSchema)
+		}
+	}
+
+	return schemas
+}
