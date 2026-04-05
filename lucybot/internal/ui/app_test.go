@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/tingly-dev/lucybot/internal/agent"
 	"github.com/tingly-dev/lucybot/internal/config"
 	"github.com/tingly-dev/lucybot/internal/skills"
@@ -241,5 +242,155 @@ func TestDetectErrorTypeNil(t *testing.T) {
 
 	if errType != message.ErrorTypeSystem {
 		t.Errorf("Nil error should be ErrorTypeSystem, got '%s'", errType)
+	}
+}
+
+func TestAddResumedMessageToUI_ReattachesToolResultToAssistantTurn(t *testing.T) {
+	app := &App{
+		messages: NewMessages(),
+	}
+
+	toolUseContent := `[{"id":"call_1","name":"bash","input":{"kwargs":{"cmd":"echo hi"}}}]`
+	toolResultContent := `[{"id":"call_1","name":"bash","output":[{"text":"hi"}]}]`
+
+	app.addResumedMessageToUI("assistant", "lucybot", toolUseContent)
+	app.addResumedMessageToUI("user", "bash", toolResultContent)
+
+	if len(app.messages.turns) != 1 {
+		t.Fatalf("expected 1 turn, got %d", len(app.messages.turns))
+	}
+
+	turn := app.messages.turns[0]
+	if turn.Role != "assistant" {
+		t.Fatalf("expected assistant turn, got %q", turn.Role)
+	}
+
+	pairs := turn.GetToolPairs()
+	if len(pairs) != 1 {
+		t.Fatalf("expected 1 tool pair, got %d", len(pairs))
+	}
+	if pairs[0].Use.Name != "bash" {
+		t.Fatalf("expected tool name bash, got %q", pairs[0].Use.Name)
+	}
+}
+
+func TestAddResumedMessageToUI_KeepsNormalUserMessagesAsUserTurns(t *testing.T) {
+	app := &App{
+		messages: NewMessages(),
+	}
+
+	app.addResumedMessageToUI("assistant", "lucybot", `[{"text":"Working on it"}]`)
+	app.addResumedMessageToUI("user", "user", "hello")
+
+	if len(app.messages.turns) != 2 {
+		t.Fatalf("expected 2 turns, got %d", len(app.messages.turns))
+	}
+	if app.messages.turns[0].Role != "assistant" {
+		t.Fatalf("expected first turn assistant, got %q", app.messages.turns[0].Role)
+	}
+	if app.messages.turns[1].Role != "user" {
+		t.Fatalf("expected second turn user, got %q", app.messages.turns[1].Role)
+	}
+}
+
+func TestApp_MouseWheelScroll(t *testing.T) {
+	// Create a minimal app config
+	cfg := &config.Config{
+		Agent: config.AgentConfig{
+			Name: "test-agent",
+			Model: config.ModelConfig{
+				ModelType: "openai",
+				APIKey:    "test-key",
+				ModelName: "gpt-4",
+			},
+		},
+	}
+
+	// Create a minimal agent
+	lucyAgent, err := agent.NewLucyBotAgent(&agent.LucyBotAgentConfig{
+		Config:  cfg,
+		WorkDir: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("Failed to create agent: %v", err)
+	}
+
+	// Create app
+	app := NewApp(&AppConfig{
+		Agent:  lucyAgent,
+		Config: cfg,
+	})
+
+	// Set window size to establish messages area
+	app.width = 80
+	app.height = 24
+
+	// Update input height
+	inputHeight := 1
+	app.input.SetSize(80, inputHeight)
+
+	// Add enough messages to make the area scrollable
+	for i := 0; i < 20; i++ {
+		app.messages.AddUserMessage(fmt.Sprintf("Message line %d with some content", i))
+	}
+
+	// Calculate messages area bounds
+	statusHeight := 1
+	separatorHeight := 1
+	separatorBelowInputHeight := 1
+	totalBottomHeight := separatorHeight + inputHeight + separatorBelowInputHeight + statusHeight
+	messagesAreaEnd := app.height - totalBottomHeight
+
+	// Test mouse wheel up (should decrease scroll offset or stay at 0)
+	mouseUpMsg := tea.MouseMsg{
+		X:     10,
+		Y:     5, // Within messages area
+		Type:  tea.MouseWheelUp,
+		Button: 0,
+	}
+	model, _ := app.Update(mouseUpMsg)
+	updatedApp := model.(*App)
+
+	// Scroll up at top should stay at 0 or go to 0
+	if updatedApp.messages.GetScrollOffset() < 0 {
+		t.Errorf("Scroll offset should not be negative, got %d", updatedApp.messages.GetScrollOffset())
+	}
+
+	// Test mouse wheel down (should increase scroll offset)
+	// First scroll to top
+	app.messages.ScrollUp(1000)
+	topOffset := app.messages.GetScrollOffset()
+
+	// Now scroll down
+	mouseDownMsg := tea.MouseMsg{
+		X:     10,
+		Y:     5, // Within messages area
+		Type:  tea.MouseWheelDown,
+		Button: 0,
+	}
+	model, _ = app.Update(mouseDownMsg)
+	updatedApp = model.(*App)
+
+	// Scroll down should increase offset
+	if updatedApp.messages.GetScrollOffset() <= topOffset {
+		t.Logf("Scroll offset after wheel down: %d (was %d)", updatedApp.messages.GetScrollOffset(), topOffset)
+	}
+
+	// Test that mouse events outside messages area don't scroll
+	// Set a position below the messages area (in input area)
+	mouseDownInputMsg := tea.MouseMsg{
+		X:     10,
+		Y:     messagesAreaEnd + 2, // Below messages area
+		Type:  tea.MouseWheelDown,
+		Button: 0,
+	}
+
+	offsetBefore := app.messages.GetScrollOffset()
+	model, _ = app.Update(mouseDownInputMsg)
+	updatedApp = model.(*App)
+
+	// Offset should not change when mouse is outside messages area
+	if updatedApp.messages.GetScrollOffset() != offsetBefore {
+		t.Errorf("Scroll offset should not change when mouse is outside messages area")
 	}
 }

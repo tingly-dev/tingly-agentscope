@@ -75,6 +75,7 @@ type App struct {
 	quitting        bool
 	primaryAgents   []agent.AgentDefinition
 	currentAgentIdx int
+	fullTextMode    bool // Track if full text mode is active
 
 	// For agent mention handling
 	ctx context.Context
@@ -252,6 +253,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 
 	switch msg := msg.(type) {
+	case tea.MouseMsg:
+		return a.handleMouseMsg(msg)
+
 	case tea.WindowSizeMsg:
 		a.width = msg.Width
 		a.height = msg.Height
@@ -299,6 +303,18 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			a.quitting = true
 			return a, tea.Quit
+
+		case tea.KeyCtrlO:
+			// Toggle full text mode
+			a.fullTextMode = !a.fullTextMode
+			return a, nil
+
+		case tea.KeyEsc:
+			// Exit full text mode if active
+			if a.fullTextMode {
+				a.fullTextMode = false
+				return a, nil
+			}
 
 		case tea.KeyTab:
 			// Cycle through primary agents
@@ -495,6 +511,41 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 
 	return a, tea.Batch(cmds...)
+}
+
+// handleMouseMsg handles mouse events for scrolling
+func (a *App) handleMouseMsg(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	// Calculate messages area bounds
+	statusHeight := 1
+	separatorHeight := 1
+	separatorBelowInputHeight := 1
+	inputHeight := a.input.height
+	totalBottomHeight := separatorHeight + inputHeight + separatorBelowInputHeight + statusHeight
+	messagesAreaEnd := a.height - totalBottomHeight
+
+	// Only handle wheel events for scrolling
+	// All other events (click, drag) are ignored - they won't reach terminal due to
+	// mouse mode being enabled, but this is the best we can do
+	switch msg.Type {
+	case tea.MouseWheelUp:
+		// Scroll up if mouse is in messages area
+		if msg.Y < messagesAreaEnd {
+			a.messages.ScrollUp(3) // Match arrow key behavior
+			return a, nil
+		}
+
+	case tea.MouseWheelDown:
+		// Scroll down if mouse is in messages area
+		if msg.Y < messagesAreaEnd {
+			a.messages.ScrollDown(3) // Match arrow key behavior
+			return a, nil
+		}
+	}
+
+	// For all non-wheel events, return nil to indicate we don't handle them
+	// Note: Due to terminal limitations, these events won't reach terminal either
+	// Users will need to use Shift+Click for text selection
+	return a, nil
 }
 
 // ResponseMsg is sent when the agent responds
@@ -986,14 +1037,19 @@ func (a *App) buildHelpText() string {
 	b.WriteString("\nNavigation:\n")
 	b.WriteString("  PageUp/PageDown   - Scroll messages up/down\n")
 	b.WriteString("  ↑/↓ arrows        - Scroll messages by line\n")
+	b.WriteString("  Mouse wheel       - Scroll messages when over messages area\n")
 	b.WriteString("  Home              - Jump to top of messages\n")
 	b.WriteString("  End               - Jump to bottom of messages\n")
 	b.WriteString("  Tab               - Cycle through primary agents\n")
+	b.WriteString("  Ctrl+O            - Toggle full text mode (show all output)\n")
+	b.WriteString("  ESC               - Exit full text mode\n")
 
 	b.WriteString("\nTips:\n")
 	b.WriteString("  - Type / to see command suggestions\n")
 	b.WriteString("  - Type @ to mention an agent\n")
 	b.WriteString("  - Use Ctrl+J for multi-line input\n")
+	b.WriteString("  - Press Ctrl+O to toggle full text mode (show all tool output)\n")
+	b.WriteString("  - Use Shift+Click/Shift+Drag to select text\n")
 	b.WriteString("  - Sessions are automatically saved when enabled")
 
 	return b.String()
@@ -1129,6 +1185,62 @@ func parseContentBlocks(contentStr string) []message.ContentBlock {
 	return []message.ContentBlock{&message.TextBlock{Text: contentStr}}
 }
 
+// hasToolResultBlock reports whether any parsed block is a tool result.
+func hasToolResultBlock(blocks []message.ContentBlock) bool {
+	for _, block := range blocks {
+		if _, ok := block.(*message.ToolResultBlock); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// messageContentToString normalizes persisted message content to a string form.
+func messageContentToString(content interface{}) string {
+	if str, ok := content.(string); ok {
+		return str
+	}
+
+	if bytes, err := json.Marshal(content); err == nil {
+		return string(bytes)
+	}
+
+	return fmt.Sprintf("%v", content)
+}
+
+// addResumedMessageToUI reconstructs persisted session messages into UI turns.
+// It mirrors live streamed behavior where tool results are attached to assistant turns.
+func (a *App) addResumedMessageToUI(role, name, contentStr string) {
+	blocks := parseContentBlocks(contentStr)
+
+	// Tool results are persisted as role=user messages in some flows, but they
+	// should render under the assistant turn that issued the corresponding tool use.
+	if role == "user" && hasToolResultBlock(blocks) {
+		turn := a.messages.GetCurrentTurn()
+		if turn == nil || turn.Role != "assistant" {
+			turn = a.messages.GetOrCreateCurrentTurn("assistant", name)
+		}
+		for _, block := range blocks {
+			turn.AddContentBlock(block)
+		}
+		return
+	}
+
+	switch role {
+	case "assistant":
+		turn := a.messages.GetOrCreateCurrentTurn("assistant", name)
+		for _, block := range blocks {
+			turn.AddContentBlock(block)
+		}
+	case "user":
+		a.messages.AddMessageWithBlocks("user", "", "", blocks)
+	case "system":
+		a.messages.AddMessageWithBlocks("system", "", "", blocks)
+	default:
+		a.messages.AddMessageWithBlocks(role, "", "", blocks)
+	}
+}
+
 // resumeSession loads messages from a saved session into memory
 // and sets up recording to append new messages to the same session
 func (a *App) resumeSession(sessionID string) error {
@@ -1164,37 +1276,7 @@ func (a *App) resumeSession(sessionID string) error {
 
 	// Add each message to the UI
 	for _, msg := range sess.Messages {
-		var contentStr string
-
-		// The content should always be a string after loading from JSONL
-		if str, ok := msg.Content.(string); ok {
-			contentStr = str
-		} else {
-			// For non-string content (shouldn't happen with proper JSONL),
-			// try to marshal to JSON
-			if bytes, err := json.Marshal(msg.Content); err == nil {
-				contentStr = string(bytes)
-			} else {
-				// Last resort - use the raw message content
-				contentStr = fmt.Sprintf("%v", msg.Content)
-			}
-		}
-
-		// Parse content blocks from JSON
-		blocks := parseContentBlocks(contentStr)
-
-		// Use AddMessageWithBlocks to render with proper formatting (same as live messages)
-		switch msg.Role {
-		case "user":
-			a.messages.AddMessageWithBlocks("user", "", "", blocks)
-		case "assistant":
-			a.messages.AddMessageWithBlocks("assistant", "", msg.Name, blocks)
-		case "system":
-			a.messages.AddMessageWithBlocks("system", "", "", blocks)
-		default:
-			// Handle other roles
-			a.messages.AddMessageWithBlocks(msg.Role, "", "", blocks)
-		}
+		a.addResumedMessageToUI(msg.Role, msg.Name, messageContentToString(msg.Content))
 	}
 
 	// Load queries into input history
@@ -1257,6 +1339,8 @@ func (a *App) View() string {
 	}
 
 	// Messages area
+	// Set full text mode before rendering
+	a.messages.SetFullTextMode(a.fullTextMode)
 	messagesView := a.messages.View()
 	mainContent.WriteString(messagesView)
 
@@ -1274,6 +1358,9 @@ func (a *App) View() string {
 		Foreground(lipgloss.Color("#565f89"))
 	separator := separatorStyle.Render(strings.Repeat("─", a.width))
 	inputView := a.input.View()
+
+	// Set full text mode on status bar
+	a.statusBar.SetFullTextMode(a.fullTextMode)
 	statusView := a.statusBar.View()
 
 	bottomSection := lipgloss.JoinVertical(
@@ -1337,6 +1424,7 @@ func Run(cfg *AppConfig) error {
 	app := NewApp(cfg)
 	p := tea.NewProgram(app,
 		tea.WithAltScreen(),
+		tea.WithMouseCellMotion(), // Enable mouse for scroll wheel
 		// Bracketed paste mode is enabled via Init() command
 	)
 

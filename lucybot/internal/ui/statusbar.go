@@ -13,6 +13,7 @@ type StatusBar struct {
 	ModelName  string
 	WorkingDir string
 	width      int
+	FullText   bool // Show full text mode indicator
 }
 
 // NewStatusBar creates a new status bar
@@ -44,6 +45,11 @@ func (s *StatusBar) SetWidth(width int) {
 	s.width = width
 }
 
+// SetFullTextMode updates the full text mode state
+func (s *StatusBar) SetFullTextMode(full bool) {
+	s.FullText = full
+}
+
 // View renders the status bar
 func (s *StatusBar) View() string {
 	if s.width == 0 {
@@ -68,8 +74,30 @@ func (s *StatusBar) View() string {
 	agentSection := fmt.Sprintf("🤖  %-20s", truncate(s.AgentName, 20))
 	modelSection := fmt.Sprintf("🧠  %-25s", truncate(s.ModelName, 25))
 
-	// Calculate remaining space for directory
-	usedWidth := lipgloss.Width(agentSection) + lipgloss.Width(modelSection) + 6 // 6 for separators
+	// Add mode section - always show current mode
+	modeStyle := lipgloss.NewStyle().
+		Foreground(lipgloss.Color("#e0af68")). // Orange/yellow for visibility
+		Bold(true)
+	modeLabel := "📄 SUCCINCT"
+	if s.FullText {
+		modeLabel = "📄 FULL"
+	}
+
+	// Fixed width mode slot so directory position is stable.
+	modeRaw := fmt.Sprintf("%-14s", modeLabel)
+	var modeSection string
+	if s.FullText {
+		modeSection = modeStyle.Render(modeRaw)
+	} else {
+		succinctStyle := lipgloss.NewStyle().
+			Foreground(lipgloss.Color("#565f89")). // Gray for succinct mode
+			Bold(true)
+		modeSection = succinctStyle.Render(modeRaw)
+	}
+
+	// Calculate remaining space for directory (agent | model | mode | dir)
+	// Each separator group contributes " │ " = 3 chars, with 3 separators total.
+	usedWidth := lipgloss.Width(agentSection) + lipgloss.Width(modelSection) + lipgloss.Width(modeSection) + 9
 	dirWidth := s.width - usedWidth
 	if dirWidth < 20 {
 		dirWidth = 20
@@ -79,6 +107,7 @@ func (s *StatusBar) View() string {
 	// Join with separators
 	left := agentStyle.Render(agentSection)
 	center := modelStyle.Render(modelSection)
+	mode := modeSection
 	right := dirStyle.Render(dirSection)
 	separator := separatorStyle.Render("│")
 
@@ -89,6 +118,10 @@ func (s *StatusBar) View() string {
 		separator,
 		" ",
 		center,
+		" ",
+		separator,
+		" ",
+		mode,
 		" ",
 		separator,
 		" ",
