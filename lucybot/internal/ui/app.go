@@ -708,8 +708,9 @@ func (a *App) handleSlashCommand(input string) tea.Cmd {
 		a.messages.AddSystemMessage(help)
 
 	case "/clear", "/c":
-		a.messages.Clear()
-		a.messages.AddSystemMessage("Screen cleared.")
+		if err := a.clearConversation(); err != nil {
+			a.messages.AddSystemMessage(fmt.Sprintf("Clear failed: %v", err))
+		}
 
 	case "/tools":
 		a.showTools()
@@ -738,6 +739,37 @@ func (a *App) handleSlashCommand(input string) tea.Cmd {
 	}
 
 	a.input.Reset()
+	return nil
+}
+
+// clearConversation clears UI output, in-memory conversation context, and starts a new recording session.
+func (a *App) clearConversation() error {
+	// 1) Clear screen output.
+	a.messages.Clear()
+
+	// 2) Clear internal memory state.
+	if a.agent != nil {
+		mem := a.agent.GetMemory()
+		if mem != nil {
+			mem.Clear()
+
+			// Also clear compressed summary if memory supports it.
+			if updater, ok := mem.(interface {
+				UpdateCompressedSummary(ctx context.Context, summary string) error
+			}); ok {
+				if err := updater.UpdateCompressedSummary(context.Background(), ""); err != nil {
+					return fmt.Errorf("failed to clear compressed summary: %w", err)
+				}
+			}
+		}
+
+		// Start a new session for subsequent messages.
+		// Empty session ID re-enables lazy generation on first user message.
+		if a.agent.GetSessionManager() != nil {
+			a.agent.SetSessionIDForRecording("")
+		}
+	}
+
 	return nil
 }
 

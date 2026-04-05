@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/tingly-dev/lucybot/internal/config"
 	"github.com/tingly-dev/lucybot/internal/skills"
 	"github.com/tingly-dev/tingly-agentscope/pkg/message"
+	"github.com/tingly-dev/tingly-agentscope/pkg/types"
 )
 
 func TestApp_HandleSkillCommand(t *testing.T) {
@@ -392,5 +394,93 @@ func TestApp_MouseWheelScroll(t *testing.T) {
 	// Offset should not change when mouse is outside messages area
 	if updatedApp.messages.GetScrollOffset() != offsetBefore {
 		t.Errorf("Scroll offset should not change when mouse is outside messages area")
+	}
+}
+
+func TestClearCommand_ResetsMemoryAndStartsNewSession(t *testing.T) {
+	tmpDir := t.TempDir()
+	cfg := &config.Config{
+		Agent: config.AgentConfig{
+			Name:             "test-agent",
+			WorkingDirectory: tmpDir,
+			Model: config.ModelConfig{
+				ModelType: "openai",
+				APIKey:    "test-key",
+				ModelName: "gpt-4",
+			},
+		},
+		Session: config.SessionConfig{
+			Enabled:     true,
+			StoragePath: tmpDir,
+		},
+	}
+
+	lucyAgent, err := agent.NewLucyBotAgent(&agent.LucyBotAgentConfig{
+		Config:  cfg,
+		WorkDir: tmpDir,
+	})
+	if err != nil {
+		t.Fatalf("Failed to create agent: %v", err)
+	}
+
+	app := NewApp(&AppConfig{
+		Agent:  lucyAgent,
+		Config: cfg,
+	})
+
+	// Seed memory and force lazy session ID generation.
+	ctx := context.Background()
+	mem := lucyAgent.GetMemory()
+	if err := mem.Add(ctx, message.NewMsg("user", "previous question", types.RoleUser)); err != nil {
+		t.Fatalf("Failed to seed memory: %v", err)
+	}
+	if updater, ok := mem.(interface {
+		UpdateCompressedSummary(ctx context.Context, summary string) error
+	}); ok {
+		if err := updater.UpdateCompressedSummary(ctx, "old summary"); err != nil {
+			t.Fatalf("Failed to seed summary: %v", err)
+		}
+	}
+
+	oldSessionID := lucyAgent.GetSessionID()
+	if oldSessionID == "" {
+		t.Fatal("Expected generated session ID before clear")
+	}
+	if mem.Size() == 0 {
+		t.Fatal("Expected memory to contain seeded message before clear")
+	}
+
+	// Execute /clear.
+	app.handleSlashCommand("/clear")
+
+	// UI should be cleared.
+	if app.messages.HasMessages() {
+		t.Fatal("Expected no UI messages after clear")
+	}
+
+	// Memory and compressed summary should be cleared.
+	if mem.Size() != 0 {
+		t.Fatalf("Expected empty memory after clear, got %d messages", mem.Size())
+	}
+	if getter, ok := mem.(interface {
+		GetCompressedSummary() string
+	}); ok && getter.GetCompressedSummary() != "" {
+		t.Fatalf("Expected empty compressed summary after clear, got %q", getter.GetCompressedSummary())
+	}
+
+	// Session should be reset and lazily regenerated on next user message.
+	if lucyAgent.GetSessionID() != "" {
+		t.Fatalf("Expected empty session ID immediately after clear, got %q", lucyAgent.GetSessionID())
+	}
+
+	if err := mem.Add(ctx, message.NewMsg("user", "new question", types.RoleUser)); err != nil {
+		t.Fatalf("Failed to add message after clear: %v", err)
+	}
+	newSessionID := lucyAgent.GetSessionID()
+	if newSessionID == "" {
+		t.Fatal("Expected a new session ID after first post-clear message")
+	}
+	if newSessionID == oldSessionID {
+		t.Fatalf("Expected new session ID after clear, still got old ID %q", oldSessionID)
 	}
 }
