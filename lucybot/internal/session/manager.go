@@ -3,6 +3,7 @@ package session
 import (
 	"fmt"
 	"os"
+	"sort"
 	"time"
 
 	"github.com/tingly-dev/lucybot/internal/config"
@@ -38,6 +39,9 @@ func NewManager(cfg *config.SessionConfig, agentName, workingDir string) (*Manag
 
 	// Get project-specific session directory
 	projectDir := GetProjectSessionDir(basePath, workingDir)
+
+	// Debug logging
+	fmt.Fprintf(os.Stderr, "[DEBUG] NewManager: workingDir=%s, projectDir=%s\n", workingDir, projectDir)
 
 	store := NewJSONLStore(projectDir, agentName)
 	recorder := NewRecorder(store, agentName, workingDir, "") // Model name set later
@@ -110,6 +114,14 @@ func (m *Manager) List() ([]*SessionInfo, error) {
 		return nil, err
 	}
 
+	// Debug: log pending sessions
+	if len(m.pendingSessions) > 0 {
+		fmt.Fprintf(os.Stderr, "[DEBUG] Found %d pending sessions\n", len(m.pendingSessions))
+		for id := range m.pendingSessions {
+			fmt.Fprintf(os.Stderr, "[DEBUG]   Pending session: %s\n", id)
+		}
+	}
+
 	// Add pending sessions (lazy initialized but not yet persisted)
 	for _, session := range m.pendingSessions {
 		info := &SessionInfo{
@@ -124,6 +136,11 @@ func (m *Manager) List() ([]*SessionInfo, error) {
 		}
 		sessions = append(sessions, info)
 	}
+
+	// Re-sort all sessions by UpdatedAt descending (including pending)
+	sort.Slice(sessions, func(i, j int) bool {
+		return sessions[i].UpdatedAt.After(sessions[j].UpdatedAt)
+	})
 
 	return sessions, nil
 }

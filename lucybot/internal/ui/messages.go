@@ -43,6 +43,11 @@ func (m *Messages) SetSize(width, height int) {
 	m.renderer.SetWidth(width)
 }
 
+// SetFullTextMode sets the full text mode on the renderer
+func (m *Messages) SetFullTextMode(enabled bool) {
+	m.renderer.SetFullTextMode(enabled)
+}
+
 // HasMessages returns true if there are any messages
 func (m *Messages) HasMessages() bool {
 	return len(m.turns) > 0

@@ -37,7 +37,7 @@ type AgentConfig struct {
 	Name             string            `toml:"name"`
 	Model            ModelConfig       `toml:"model"`
 	WorkingDirectory string            `toml:"working_directory"`
-	SystemPrompt     string            `toml:"system_prompt"`
+	SystemPrompt     string            `toml:"system_prompt,omitempty"`
 	MaxIters         int               `toml:"max_iters"`
 	Compression      CompressionConfig `toml:"compression"`
 }
@@ -81,8 +81,9 @@ const (
 	DefaultMaxTokens = 8000
 )
 
-// defaultSystemPrompt is the default system prompt for LucyBot
-const defaultSystemPrompt = `You are LucyBot, a professional AI programming assistant.
+// DefaultAgentSystemPrompt is the default system prompt used by the generated
+// default agent definition file (~/.lucybot/agents/default.toml).
+const DefaultAgentSystemPrompt = `You are LucyBot, a professional AI programming assistant.
 
 You have access to various tools to help with software engineering tasks. Use them proactively to assist the user and complete tasks.
 
@@ -151,7 +152,7 @@ func GetDefaultConfig() *Config {
 		Agent: AgentConfig{
 			Name:             "lucybot",
 			WorkingDirectory: ".",
-			SystemPrompt:     defaultSystemPrompt,
+			SystemPrompt:     "",
 			MaxIters:         DefaultMaxIters,
 			Model: ModelConfig{
 				ModelType:   "openai",
@@ -309,9 +310,6 @@ func applyDefaults(cfg *Config) {
 	}
 	if cfg.Agent.WorkingDirectory == "" {
 		cfg.Agent.WorkingDirectory = "."
-	}
-	if cfg.Agent.SystemPrompt == "" {
-		cfg.Agent.SystemPrompt = defaultSystemPrompt
 	}
 	if cfg.Agent.Model.ModelType == "" {
 		cfg.Agent.Model.ModelType = "openai"

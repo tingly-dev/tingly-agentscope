@@ -5,11 +5,17 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+)
+
+const (
+	initialScannerBufferSize = 64 * 1024
+	maxJSONLTokenSize        = 10 * 1024 * 1024
 )
 
 // JSONLMessage represents a single message in JSONL format
@@ -47,6 +53,12 @@ func NewJSONLStore(basePath string, agentName string) *JSONLStore {
 		baseDir:   basePath,
 		agentName: agentName,
 	}
+}
+
+func newJSONLScanner(reader io.Reader) *bufio.Scanner {
+	scanner := bufio.NewScanner(reader)
+	scanner.Buffer(make([]byte, initialScannerBufferSize), maxJSONLTokenSize)
+	return scanner
 }
 
 // sessionPath returns the file path for a session
@@ -103,7 +115,7 @@ func (s *JSONLStore) LoadMessages(sessionID string) ([]JSONLMessage, error) {
 	defer file.Close()
 
 	var messages []JSONLMessage
-	scanner := bufio.NewScanner(file)
+	scanner := newJSONLScanner(file)
 	var isFirstLine bool = true
 
 	for scanner.Scan() {
@@ -219,7 +231,7 @@ func (s *JSONLStore) loadFromPath(path string, id string) (*Session, error) {
 		ID: id,
 	}
 
-	scanner := bufio.NewScanner(file)
+	scanner := newJSONLScanner(file)
 	var isFirstLine bool = true
 
 	for scanner.Scan() {
@@ -331,7 +343,7 @@ func (s *JSONLStore) loadHeader(id string) (*JSONLSessionMetadata, error) {
 	}
 	defer file.Close()
 
-	scanner := bufio.NewScanner(file)
+	scanner := newJSONLScanner(file)
 	if scanner.Scan() {
 		var header map[string]interface{}
 		if err := json.Unmarshal(scanner.Bytes(), &header); err == nil {
@@ -383,6 +395,8 @@ func (s *JSONLStore) List() ([]*SessionInfo, error) {
 		return nil, fmt.Errorf("failed to read sessions directory: %w", err)
 	}
 
+	fmt.Fprintf(os.Stderr, "[DEBUG] JSONLStore.List: reading %d entries from %s\n", len(entries), s.baseDir)
+
 	var sessions []*SessionInfo
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".jsonl") {
@@ -390,6 +404,7 @@ func (s *JSONLStore) List() ([]*SessionInfo, error) {
 		}
 
 		filename := entry.Name()[:len(entry.Name())-6] // Remove .jsonl
+		fmt.Fprintf(os.Stderr, "[DEBUG] JSONLStore.List: processing file %s\n", filename)
 
 		// Parse filename to detect format
 		// New format: agent_sessionid
@@ -412,7 +427,10 @@ func (s *JSONLStore) List() ([]*SessionInfo, error) {
 
 	// Try to read header
 		header, err := s.loadHeaderWithPath(filename)
-		if err == nil {
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "[DEBUG] JSONLStore.List: failed to load header for %s: %v\n", filename, err)
+		} else {
+			fmt.Fprintf(os.Stderr, "[DEBUG] JSONLStore.List: loaded header for %s, updated_at=%s\n", sessionID, header.UpdatedAt.Format("15:04:05"))
 			info.Name = header.Name
 			info.FirstQuery = header.FirstQuery
 			info.CreatedAt = header.CreatedAt
@@ -480,6 +498,23 @@ func (s *JSONLStore) List() ([]*SessionInfo, error) {
 		return sessions[i].UpdatedAt.After(sessions[j].UpdatedAt)
 	})
 
+	// Debug: log the 5 most recent sessions after sorting
+	fmt.Fprintf(os.Stderr, "[DEBUG] JSONLStore.List: returning %d sessions\n", len(sessions))
+	for i := 0; i < len(sessions) && i < 5; i++ {
+		s := sessions[i]
+		title := s.FirstQuery
+		if title == "" {
+			title = s.Name
+		}
+		if title == "" {
+			title = s.ID
+		}
+		if len(title) > 60 {
+			title = title[:57] + "..."
+		}
+		fmt.Fprintf(os.Stderr, "[DEBUG]   [%d] %s: %s (updated: %s, %d messages)\n", i, s.ID, title, s.UpdatedAt.Format("15:04:05"), s.MessageCount)
+	}
+
 	return sessions, nil
 }
 
@@ -530,7 +565,7 @@ func (s *JSONLStore) loadHeaderWithPath(filename string) (*JSONLSessionMetadata,
 	}
 	defer file.Close()
 
-	scanner := bufio.NewScanner(file)
+	scanner := newJSONLScanner(file)
 	if scanner.Scan() {
 		var header map[string]interface{}
 		if err := json.Unmarshal(scanner.Bytes(), &header); err == nil {
@@ -582,7 +617,7 @@ func (s *JSONLStore) LoadMessagesWithPath(filename string) ([]JSONLMessage, erro
 	defer file.Close()
 
 	var messages []JSONLMessage
-	scanner := bufio.NewScanner(file)
+	scanner := newJSONLScanner(file)
 	var isFirstLine bool = true
 
 	for scanner.Scan() {
@@ -638,7 +673,7 @@ func (s *JSONLStore) Compress(id string) error {
 	gzipWriter := gzip.NewWriter(target)
 	defer gzipWriter.Close()
 
-	scanner := bufio.NewScanner(source)
+	scanner := newJSONLScanner(source)
 	for scanner.Scan() {
 		if _, err := gzipWriter.Write(scanner.Bytes()); err != nil {
 			return fmt.Errorf("failed to write compressed data: %w", err)
@@ -695,7 +730,7 @@ func (s *JSONLStore) Decompress(id string) error {
 	}
 	defer target.Close()
 
-	scanner := bufio.NewScanner(gzipReader)
+	scanner := newJSONLScanner(gzipReader)
 	for scanner.Scan() {
 		if _, err := target.Write(scanner.Bytes()); err != nil {
 			return fmt.Errorf("failed to write decompressed data: %w", err)

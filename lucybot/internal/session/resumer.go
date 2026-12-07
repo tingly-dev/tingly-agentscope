@@ -27,6 +27,15 @@ func (r *Resumer) LoadIntoMemory(ctx context.Context, sessionID string, mem memo
 		return 0, fmt.Errorf("failed to load session: %w", err)
 	}
 
+	// Avoid re-recording persisted messages when memory is wrapped with session recording.
+	// During resume we only want to restore in-memory context, not write messages again.
+	targetMem := mem
+	if memWithUnderlying, ok := mem.(interface {
+		GetUnderlyingMemory() memory.Memory
+	}); ok {
+		targetMem = memWithUnderlying.GetUnderlyingMemory()
+	}
+
 	count := 0
 	for _, msg := range session.Messages {
 		// Convert to message.Msg
@@ -42,7 +51,7 @@ func (r *Resumer) LoadIntoMemory(ctx context.Context, sessionID string, mem memo
 
 		agentMsg := message.NewMsg(msg.Name, content, role)
 
-		if err := mem.Add(ctx, agentMsg); err != nil {
+		if err := targetMem.Add(ctx, agentMsg); err != nil {
 			return count, fmt.Errorf("failed to add message to memory: %w", err)
 		}
 		count++

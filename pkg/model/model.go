@@ -1,7 +1,28 @@
+// Package model provides interfaces and implementations for LLM chat models.
+//
+// # Tool Call Parsing
+//
+// When models return tool calls in text format instead of structured tool_calls arrays,
+// adapters automatically fall back to TryParseTextToolCalls() which supports:
+//   - XML-like format: <use_tool name="..." [id="..."]>content</use_tool>
+//   - Generic XML format: <tool_name [attributes]>content</tool_name>
+//   - JSON array format: [{"id":"...","name":"...","input":{...}}]
+//
+// External packages can also use TryParseTextToolCalls() directly for custom parsing.
+//
+// # Example
+//
+//	blocks := model.TryParseTextToolCalls(`<bash command="ls"></bash>`)
+//	if len(blocks) > 0 {
+//	    if toolUse, ok := blocks[0].(*message.ToolUseBlock); ok {
+//	        // Process tool use
+//	    }
+//	}
 package model
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/tingly-dev/tingly-agentscope/pkg/message"
@@ -123,4 +144,46 @@ type Formatter interface {
 
 	// FormatTools converts tool definitions to the API format
 	FormatTools(tools []ToolDefinition) (any, error)
+}
+
+// ExtractToolCallsFromContent extracts tool use blocks from text or content blocks.
+// This is useful when models output tool calls in text format that needs to be parsed.
+// Returns:
+//   - textBlocks: All non-tool-call content blocks (TextBlock, etc.)
+//   - toolBlocks: All parsed tool use blocks (ToolUseBlock)
+//
+// If content is a string, it attempts to parse tool calls from the text.
+// If content is already a slice of ContentBlock, it extracts tool calls from any TextBlocks.
+func ExtractToolCallsFromContent(content any) (textBlocks, toolBlocks []message.ContentBlock) {
+	// Handle string content
+	if str, ok := content.(string); ok {
+		if parsed := TryParseTextToolCalls(str); len(parsed) > 0 {
+			return nil, parsed
+		}
+		return []message.ContentBlock{message.Text(str)}, nil
+	}
+
+	// Handle content blocks
+	if blocks, ok := content.([]message.ContentBlock); ok {
+		var text, tools []message.ContentBlock
+		for _, block := range blocks {
+			switch b := block.(type) {
+			case *message.TextBlock:
+				// Try to parse tool calls from text
+				if parsed := TryParseTextToolCalls(b.Text); len(parsed) > 0 {
+					tools = append(tools, parsed...)
+				} else {
+					text = append(text, block)
+				}
+			case *message.ToolUseBlock:
+				tools = append(tools, block)
+			default:
+				text = append(text, block)
+			}
+		}
+		return text, tools
+	}
+
+	// Unknown content type, return as-is
+	return []message.ContentBlock{message.Text(fmt.Sprintf("%v", content))}, nil
 }

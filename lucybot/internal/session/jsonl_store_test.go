@@ -52,6 +52,35 @@ func TestJSONLStore_LoadMessages(t *testing.T) {
 	assert.Equal(t, "assistant", loaded[1].Role)
 }
 
+func TestJSONLStore_LoadAndLoadMessages_WithLargeMessageLine(t *testing.T) {
+	tmpDir := t.TempDir()
+	store := NewJSONLStore(tmpDir, "")
+
+	largeContent := strings.Repeat("x", 70*1024)
+	session := &Session{
+		ID:        "large-line-session",
+		Name:      "Large Line Session",
+		CreatedAt: time.Now(),
+		UpdatedAt: time.Now(),
+		Messages: []Message{
+			{Role: "user", Content: largeContent, Timestamp: time.Now()},
+		},
+	}
+
+	err := store.Save(session)
+	require.NoError(t, err)
+
+	loadedSession, err := store.Load(session.ID)
+	require.NoError(t, err)
+	require.Len(t, loadedSession.Messages, 1)
+	assert.Equal(t, largeContent, loadedSession.Messages[0].Content)
+
+	loadedMessages, err := store.LoadMessages(session.ID)
+	require.NoError(t, err)
+	require.Len(t, loadedMessages, 1)
+	assert.Equal(t, largeContent, loadedMessages[0].Content)
+}
+
 func TestJSONLStore_LoadMessages_NotFound(t *testing.T) {
 	tmpDir := t.TempDir()
 	store := NewJSONLStore(tmpDir, "")

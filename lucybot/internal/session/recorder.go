@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -50,6 +51,8 @@ func (r *Recorder) Initialize(sessionID, name string) error {
 // SetSessionID updates the session ID and resets initialization
 // This should be called when switching to a different session
 func (r *Recorder) SetSessionID(sessionID, name string) {
+	fmt.Fprintf(os.Stderr, "[DEBUG] Recorder.SetSessionID: old sessionID=%s, new sessionID=%s, name=%s, initialized=%v\n", r.sessionID, sessionID, name, r.initialized)
+
 	r.sessionID = sessionID
 	r.sessionName = name
 
@@ -57,6 +60,8 @@ func (r *Recorder) SetSessionID(sessionID, name string) {
 	// If the session file already exists, we should mark it as initialized
 	// to prevent creating a duplicate session file
 	exists := r.store.Exists(sessionID)
+
+	fmt.Fprintf(os.Stderr, "[DEBUG] Recorder.SetSessionID: session exists=%v\n", exists)
 
 	if exists {
 		// Session exists on disk - mark as initialized to prevent re-creating
@@ -68,6 +73,8 @@ func (r *Recorder) SetSessionID(sessionID, name string) {
 
 	// Reset message buffer when switching sessions
 	r.messageBuffer = []JSONLMessage{}
+
+	fmt.Fprintf(os.Stderr, "[DEBUG] Recorder.SetSessionID: after: sessionID=%s, initialized=%v\n", r.sessionID, r.initialized)
 }
 
 // ensureInitialized writes the session header if not already done
@@ -106,11 +113,16 @@ func (r *Recorder) ensureInitialized() error {
 
 // RecordMessage appends a message to the session
 func (r *Recorder) RecordMessage(ctx context.Context, sessionID string, msg *message.Msg) error {
-	// Convert to JSONL message
-	content := msg.GetTextContent()
-	if content == "" {
-		// For non-text messages or when GetTextContent returns empty,
-		// serialize the Content field to JSON
+	// Debug: log message recording
+	fmt.Fprintf(os.Stderr, "[DEBUG] RecordMessage: sessionID=%s, role=%s, sessionID from recorder=%s\n", sessionID, msg.Role, r.sessionID)
+
+	// Convert to JSONL message.
+	// Preserve structured content blocks (tool/thinking/etc.) instead of flattening to text.
+	var content string
+	switch c := msg.Content.(type) {
+	case string:
+		content = c
+	default:
 		if msg.Content != nil {
 			if bytes, err := json.Marshal(msg.Content); err == nil {
 				content = string(bytes)
@@ -118,8 +130,6 @@ func (r *Recorder) RecordMessage(ctx context.Context, sessionID string, msg *mes
 				// Last resort: use string representation
 				content = fmt.Sprintf("%v", msg.Content)
 			}
-		} else {
-			content = ""
 		}
 	}
 
@@ -153,7 +163,11 @@ func (r *Recorder) RecordMessage(ctx context.Context, sessionID string, msg *mes
 	// Case 2: No session ID yet - wait for first user message to generate it
 	if msg.Role == types.RoleUser {
 		// First user message - generate session ID and flush buffer
-		r.firstQuery = content
+		firstQuery := msg.GetTextContent()
+		if firstQuery == "" {
+			firstQuery = content
+		}
+		r.firstQuery = firstQuery
 		r.sessionID = GenerateSessionID(r.agentName, content)
 		r.sessionName = "" // Will be set by caller if needed
 
@@ -186,6 +200,12 @@ func (r *Recorder) RecordMessage(ctx context.Context, sessionID string, msg *mes
 func (r *Recorder) RecordQuery(ctx context.Context, sessionID string, query string) error {
 	// Skip empty queries
 	if strings.TrimSpace(query) == "" {
+		return nil
+	}
+
+	// Skip when session ID is not ready yet (lazy session generation).
+	// This avoids creating malformed empty-ID session files (e.g. agent_.jsonl).
+	if strings.TrimSpace(sessionID) == "" {
 		return nil
 	}
 

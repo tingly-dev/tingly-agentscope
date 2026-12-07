@@ -402,6 +402,10 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case ResponseMsg:
+		// Drain any queued intermediate streamed messages first so they render
+		// before the final response.
+		a.drainPendingStreamedMessages()
+
 		// Handle agent response - add final content and mark turn complete
 		a.thinking = false
 
@@ -424,41 +428,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case StreamedMsg:
 		// Handle streamed message from ReAct agent
 		if msg.Msg != nil {
-			blocks := msg.Msg.GetContentBlocks()
-
-			// Check if this is a tool result that should be added to the assistant turn
-			// Tool results have RoleUser but contain ToolResultBlock - they belong with tool use
-			hasToolResult := false
-			for _, block := range blocks {
-				if _, ok := block.(*message.ToolResultBlock); ok {
-					hasToolResult = true
-					break
-				}
-			}
-
-			var turn *InteractionTurn
-			if hasToolResult {
-				// Tool results go to the current assistant turn (they pair with tool uses)
-				turn = a.messages.GetCurrentTurn()
-				if turn == nil || turn.Role != "assistant" {
-					// No assistant turn exists, create one for the tool result
-					turn = a.messages.GetOrCreateCurrentTurn("assistant", msg.Msg.Name)
-				}
-			} else {
-				// Get or create current turn for this role
-				turn = a.messages.GetOrCreateCurrentTurn(
-					string(msg.Msg.Role),
-					msg.Msg.Name,
-				)
-			}
-
-			// Add blocks to the turn (blocks added to incomplete turns don't duplicate)
-			for _, block := range blocks {
-				turn.AddContentBlock(block)
-			}
-
-			// Auto-scroll to show new content
-			a.messages.ScrollToBottom()
+			a.processStreamedMessage(msg.Msg)
 
 			// Immediately check for more streamed messages to process queue faster
 			// This ensures all intermediate steps are displayed without waiting for next spinner tick
@@ -511,6 +481,56 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 
 	return a, tea.Batch(cmds...)
+}
+
+// processStreamedMessage appends one streamed intermediate message to UI turns.
+func (a *App) processStreamedMessage(msg *message.Msg) {
+	if msg == nil {
+		return
+	}
+
+	blocks := msg.GetContentBlocks()
+
+	// Tool results have RoleUser but contain ToolResultBlock - they belong with tool use.
+	hasToolResult := false
+	for _, block := range blocks {
+		if _, ok := block.(*message.ToolResultBlock); ok {
+			hasToolResult = true
+			break
+		}
+	}
+
+	var turn *InteractionTurn
+	if hasToolResult {
+		turn = a.messages.GetCurrentTurn()
+		if turn == nil || turn.Role != "assistant" {
+			turn = a.messages.GetOrCreateCurrentTurn("assistant", msg.Name)
+		}
+	} else {
+		turn = a.messages.GetOrCreateCurrentTurn(string(msg.Role), msg.Name)
+	}
+
+	for _, block := range blocks {
+		turn.AddContentBlock(block)
+	}
+
+	a.messages.ScrollToBottom()
+}
+
+// drainPendingStreamedMessages flushes queued streamed messages.
+func (a *App) drainPendingStreamedMessages() {
+	if a.streamedMsgs == nil {
+		return
+	}
+
+	for {
+		select {
+		case msg := <-a.streamedMsgs:
+			a.processStreamedMessage(msg)
+		default:
+			return
+		}
+	}
 }
 
 // handleMouseMsg handles mouse events for scrolling
@@ -1240,9 +1260,22 @@ func messageContentToString(content interface{}) string {
 	return fmt.Sprintf("%v", content)
 }
 
+func isResumeSystemInfoMessage(role, contentStr string) bool {
+	if role != "system" {
+		return false
+	}
+	contentStr = strings.TrimSpace(contentStr)
+	return strings.Contains(contentStr, "<system-info>") && strings.Contains(contentStr, "</system-info>")
+}
+
 // addResumedMessageToUI reconstructs persisted session messages into UI turns.
 // It mirrors live streamed behavior where tool results are attached to assistant turns.
 func (a *App) addResumedMessageToUI(role, name, contentStr string) {
+	// Hide internal resume summary system message from UI.
+	if isResumeSystemInfoMessage(role, contentStr) {
+		return
+	}
+
 	blocks := parseContentBlocks(contentStr)
 
 	// Tool results are persisted as role=user messages in some flows, but they

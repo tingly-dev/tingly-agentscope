@@ -32,6 +32,7 @@ type MessageRenderer struct {
 	width           int
 	enableTree      bool
 	showToolResults bool
+	fullTextMode    bool // Show all content without truncation
 }
 
 // NewMessageRenderer creates a new message renderer
@@ -377,6 +378,11 @@ func (r *MessageRenderer) SetWidth(width int) {
 	r.width = width
 }
 
+// SetFullTextMode updates the full text mode setting
+func (r *MessageRenderer) SetFullTextMode(enabled bool) {
+	r.fullTextMode = enabled
+}
+
 // renderMarkdown renders markdown text to formatted string
 func (r *MessageRenderer) renderMarkdown(text string) string {
 	// Create glamour renderer with a fixed dark style
@@ -495,40 +501,40 @@ func (r *MessageRenderer) renderUserTurn(sb *strings.Builder, turn *InteractionT
 	}
 }
 
-// renderAssistantTurn renders an assistant turn with tree structure
+// renderAssistantTurn renders an assistant turn
 func (r *MessageRenderer) renderAssistantTurn(sb *strings.Builder, turn *InteractionTurn) {
-	// Header with model symbol and agent name
-	sb.WriteString(ModelSymbolStyle.Render(ModelSymbol))
-	sb.WriteString(" ")
-	sb.WriteString(AgentEmojiStyle.Render("🤖"))
-	sb.WriteString(" ")
-
-	agentName := turn.Agent
-	if agentName == "" {
-		agentName = "Assistant"
-	}
-	sb.WriteString(AssistantStyle.Render(agentName))
-	sb.WriteString("\n")
-
-	// Check if there's text content before any tool calls
-	hasTextContent := false
+	// Check if this turn has any meaningful content (text or non-finish tools)
+	hasContent := false
 	for _, block := range turn.Blocks {
-		if _, ok := block.(*message.TextBlock); ok {
-			hasTextContent = true
+		switch b := block.(type) {
+		case *message.TextBlock:
+			if strings.TrimSpace(b.Text) != "" {
+				hasContent = true
+				break
+			}
+		case *message.ThinkingBlock:
+			if strings.TrimSpace(b.Thinking) != "" {
+				hasContent = true
+				break
+			}
+		case *message.ToolUseBlock:
+			// Skip finish tool - it's internal use only
+			if b.Name != "finish" {
+				hasContent = true
+				break
+			}
+		case *message.ErrorBlock:
+			hasContent = true
 			break
 		}
-		// Stop checking if we hit a tool use first
-		if _, ok := block.(*message.ToolUseBlock); ok {
+		if hasContent {
 			break
 		}
 	}
-	if hasTextContent {
-		// Add short branch line connecting header to text content
-		sb.WriteString(TreeEndStyle.Render(TreeEnd))
-		sb.WriteString("\n")
-	} else {
-		// No text content before first tool - add empty line
-		sb.WriteString("\n")
+
+	// Don't render anything if there's no meaningful content
+	if !hasContent {
+		return
 	}
 
 	// Get tool pairs for rendering
@@ -545,10 +551,20 @@ func (r *MessageRenderer) renderAssistantTurn(sb *strings.Builder, turn *Interac
 	for _, block := range turn.Blocks {
 		switch b := block.(type) {
 		case *message.TextBlock:
-			if renderedText && !lastWasTool {
+			// Add spacing before text if we had content before
+			if renderedText || lastWasTool {
 				sb.WriteString("\n")
 			}
 			r.renderTextBlockInTurn(sb, b, len(toolPairs) > 0)
+			renderedText = true
+			lastWasTool = false
+
+		case *message.ThinkingBlock:
+			// Add spacing before thinking if we had content before
+			if renderedText || lastWasTool {
+				sb.WriteString("\n")
+			}
+			r.renderThinkingBlockInTurn(sb, b)
 			renderedText = true
 			lastWasTool = false
 
@@ -576,6 +592,35 @@ func (r *MessageRenderer) renderAssistantTurn(sb *strings.Builder, turn *Interac
 			renderedText = false
 			lastWasTool = true
 		}
+	}
+}
+
+// renderThinkingBlockInTurn renders a thinking block within an assistant turn.
+func (r *MessageRenderer) renderThinkingBlockInTurn(sb *strings.Builder, block *message.ThinkingBlock) {
+	thinking := strings.TrimSpace(block.Thinking)
+	if thinking == "" {
+		return
+	}
+
+	// Render markdown and keep same indentation as text blocks.
+	rendered := strings.Trim(r.renderMarkdown(thinking), "\n")
+	if rendered == "" {
+		return
+	}
+
+	lines := strings.Split(rendered, "\n")
+	for i, line := range lines {
+		if line == "" {
+			continue
+		}
+		if i == 0 {
+			sb.WriteString(ModelSymbolStyle.Render(ModelSymbol))
+			sb.WriteString(" ")
+		} else {
+			sb.WriteString(ModelIndent)
+		}
+		sb.WriteString(line)
+		sb.WriteString("\n")
 	}
 }
 
@@ -615,14 +660,19 @@ func (r *MessageRenderer) renderTextBlockInTurn(sb *strings.Builder, block *mess
 
 	lines := strings.Split(rendered, "\n")
 
-	// Content lines are plain (no vertical line on the left)
-	// The branch line is already drawn in renderAssistantTurn
+	firstLine := true
 	for _, line := range lines {
 		// Skip empty lines
 		if line == "" {
 			continue
 		}
-		sb.WriteString(ModelIndent)
+		if firstLine {
+			sb.WriteString(ModelSymbolStyle.Render(ModelSymbol))
+			sb.WriteString(" ")
+			firstLine = false
+		} else {
+			sb.WriteString(ModelIndent)
+		}
 		sb.WriteString(line)
 		sb.WriteString("\n")
 	}
@@ -668,7 +718,7 @@ func (r *MessageRenderer) renderToolResultBlockInTurn(sb *strings.Builder, block
 	sb.WriteString("\n")
 
 	// Check render mode
-	showFull := r.isFullOutputTool(block.Name)
+	showFull := r.fullTextMode || r.isFullOutputTool(block.Name)
 	contentType := DetectContentType(output)
 
 	if showFull {

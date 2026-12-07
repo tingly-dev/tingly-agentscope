@@ -157,7 +157,25 @@ func TestSessionPickerIntegration(t *testing.T) {
 	// Simulate selecting the first session
 	selectedIdx := 0
 	selectedSession := sessions[selectedIdx]
-	if selectedSession.ID != "1" {
-		t.Errorf("Expected first session ID to be '1', got %q", selectedSession.ID)
+	// Verify we have a valid session (ordering is not guaranteed)
+	if selectedSession.ID == "" {
+		t.Errorf("Expected first session to have a valid ID, got empty string")
+	}
+	// Verify we can get the sessions we created
+	foundSession1 := false
+	foundSession2 := false
+	for _, s := range sessions {
+		if s.ID == "1" {
+			foundSession1 = true
+		}
+		if s.ID == "2" {
+			foundSession2 = true
+		}
+	}
+	if !foundSession1 {
+		t.Error("Expected to find session with ID '1'")
+	}
+	if !foundSession2 {
+		t.Error("Expected to find session with ID '2'")
 	}
 }

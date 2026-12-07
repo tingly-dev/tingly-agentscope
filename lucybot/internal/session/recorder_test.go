@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/tingly-dev/tingly-agentscope/pkg/message"
@@ -403,5 +404,64 @@ func TestRecorderSessionNameWithExplicitName(t *testing.T) {
 	// In this case, we provided an explicit sessionID, so FirstQuery remains empty
 	if sess.FirstQuery != "" {
 		t.Errorf("Expected session FirstQuery to be empty (not lazy init), got '%s'", sess.FirstQuery)
+	}
+}
+
+func TestRecorderPreservesThinkingBlocks(t *testing.T) {
+	tmpDir := t.TempDir()
+	store := NewJSONLStore(tmpDir, "test-agent")
+	recorder := NewRecorder(store, "test-agent", "/tmp", "test-model")
+
+	sessionID := "thinking-session"
+	if err := recorder.Initialize(sessionID, "Thinking Session"); err != nil {
+		t.Fatalf("Initialize failed: %v", err)
+	}
+
+	msg := message.NewMsg("assistant", []message.ContentBlock{
+		&message.ThinkingBlock{Thinking: "I should inspect the codebase first."},
+		&message.TextBlock{Text: "I will start by checking the recorder path."},
+	}, types.RoleAssistant)
+
+	if err := recorder.RecordMessage(context.Background(), sessionID, msg); err != nil {
+		t.Fatalf("RecordMessage failed: %v", err)
+	}
+
+	messages, err := store.LoadMessages(sessionID)
+	if err != nil {
+		t.Fatalf("LoadMessages failed: %v", err)
+	}
+	if len(messages) != 1 {
+		t.Fatalf("Expected 1 message, got %d", len(messages))
+	}
+
+	content, ok := messages[0].Content.(string)
+	if !ok {
+		t.Fatalf("Expected persisted content to be string JSON, got %T", messages[0].Content)
+	}
+	if !strings.Contains(content, "\"thinking\":\"I should inspect the codebase first.\"") {
+		t.Fatalf("Expected persisted content to include thinking block, got: %s", content)
+	}
+	if !strings.Contains(content, "\"text\":\"I will start by checking the recorder path.\"") {
+		t.Fatalf("Expected persisted content to include text block, got: %s", content)
+	}
+}
+
+func TestRecorderRecordQuerySkipsEmptySessionID(t *testing.T) {
+	tmpDir := t.TempDir()
+	store := NewJSONLStore(tmpDir, "test-agent")
+	recorder := NewRecorder(store, "test-agent", "/tmp", "test-model")
+
+	// This can happen right after /clear when session is reset to lazy mode.
+	if err := recorder.RecordQuery(context.Background(), "", "who are you"); err != nil {
+		t.Fatalf("RecordQuery failed: %v", err)
+	}
+
+	// No session files should be created for empty session ID.
+	sessions, err := store.List()
+	if err != nil {
+		t.Fatalf("List failed: %v", err)
+	}
+	if len(sessions) != 0 {
+		t.Fatalf("Expected 0 sessions, got %d", len(sessions))
 	}
 }

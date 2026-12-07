@@ -295,6 +295,34 @@ func TestAddResumedMessageToUI_KeepsNormalUserMessagesAsUserTurns(t *testing.T) 
 	}
 }
 
+func TestAddResumedMessageToUI_SkipsInternalSystemInfo(t *testing.T) {
+	app := &App{
+		messages: NewMessages(),
+	}
+
+	internal := `<system-info>Here is a summary of your previous work</system-info>`
+	app.addResumedMessageToUI("system", "", internal)
+
+	if len(app.messages.turns) != 0 {
+		t.Fatalf("expected no turns for internal system info, got %d", len(app.messages.turns))
+	}
+
+	app.addResumedMessageToUI("system", "", "regular system message")
+	if len(app.messages.turns) != 1 {
+		t.Fatalf("expected regular system message to render, got %d turns", len(app.messages.turns))
+	}
+	if app.messages.turns[0].Role != "system" {
+		t.Fatalf("expected system turn, got %q", app.messages.turns[0].Role)
+	}
+
+	app.messages.Clear()
+	internalJSON := `[{"text":"<system-info>Here is a summary of your previous work</system-info>"}]`
+	app.addResumedMessageToUI("system", "", internalJSON)
+	if len(app.messages.turns) != 0 {
+		t.Fatalf("expected no turns for JSON-wrapped internal system info, got %d", len(app.messages.turns))
+	}
+}
+
 func TestApp_MouseWheelScroll(t *testing.T) {
 	// Create a minimal app config
 	cfg := &config.Config{
@@ -482,5 +510,51 @@ func TestClearCommand_ResetsMemoryAndStartsNewSession(t *testing.T) {
 	}
 	if newSessionID == oldSessionID {
 		t.Fatalf("Expected new session ID after clear, still got old ID %q", oldSessionID)
+	}
+}
+
+func TestResponseMsg_DrainsQueuedStreamedMessages(t *testing.T) {
+	app := &App{
+		messages:    NewMessages(),
+		streamedMsgs: make(chan *message.Msg, 8),
+		thinking:    true,
+	}
+	app.messages.SetSize(120, 40)
+
+	// Queue intermediate streamed messages (assistant tool use + tool result).
+	app.streamedMsgs <- message.NewMsg("lucybot", []message.ContentBlock{
+		&message.ToolUseBlock{
+			ID:    "call_1",
+			Name:  "list_directory",
+			Input: map[string]any{"path": "."},
+		},
+	}, types.RoleAssistant)
+	app.streamedMsgs <- message.NewMsg("list_directory", []message.ContentBlock{
+		&message.ToolResultBlock{
+			ID:     "call_1",
+			Name:   "list_directory",
+			Output: []message.ContentBlock{message.Text("Directories:\n  .lucybot/")},
+		},
+	}, types.RoleUser)
+
+	// Simulate final response arriving.
+	_, _ = app.Update(ResponseMsg{
+		AgentName: "lucybot",
+		Blocks:    []message.ContentBlock{message.Text("Final conclusion")},
+	})
+
+	if len(app.messages.turns) == 0 {
+		t.Fatal("Expected turns to be rendered")
+	}
+
+	rendered := app.messages.View()
+	if !strings.Contains(rendered, "list_directory") {
+		t.Fatalf("Expected intermediate tool call to be rendered, got: %s", rendered)
+	}
+	if !strings.Contains(rendered, "Result:") {
+		t.Fatalf("Expected intermediate tool result to be rendered, got: %s", rendered)
+	}
+	if !strings.Contains(rendered, "Final") || !strings.Contains(rendered, "conclusion") {
+		t.Fatalf("Expected final response to be rendered, got: %s", rendered)
 	}
 }

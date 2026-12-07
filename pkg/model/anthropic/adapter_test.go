@@ -1,22 +1,22 @@
-package model
+package anthropic
 
 import (
 	"testing"
 
 	"github.com/tingly-dev/tingly-agentscope/pkg/message"
-	"github.com/tingly-dev/tingly-agentscope/pkg/model/anthropic"
+	"github.com/tingly-dev/tingly-agentscope/pkg/model"
 	"github.com/tingly-dev/tingly-agentscope/pkg/types"
 )
 
 // TestSDKAdapter_CreateClient tests creating a new SDK adapter
 func TestSDKAdapter_CreateClient(t *testing.T) {
-	cfg := &anthropic.SDKConfig{
+	cfg := &SDKConfig{
 		Model:     "test-model",
 		APIKey:    "test-key",
 		MaxTokens: 2048,
 	}
 
-	client, err := anthropic.NewSDKAdapter(cfg)
+	client, err := NewSDKAdapter(cfg)
 	if err != nil {
 		t.Fatalf("Failed to create SDK adapter: %v", err)
 	}
@@ -36,14 +36,14 @@ func TestSDKAdapter_CreateClient(t *testing.T) {
 
 // TestSDKAdapter_CreateClientWithBaseURL tests creating a client with custom base URL
 func TestSDKAdapter_CreateClientWithBaseURL(t *testing.T) {
-	cfg := &anthropic.SDKConfig{
+	cfg := &SDKConfig{
 		Model:     "test-model",
 		APIKey:    "test-key",
 		BaseURL:   "http://localhost:8080",
 		MaxTokens: 2048,
 	}
 
-	client, err := anthropic.NewSDKAdapter(cfg)
+	client, err := NewSDKAdapter(cfg)
 	if err != nil {
 		t.Fatalf("Failed to create SDK adapter: %v", err)
 	}
@@ -60,13 +60,13 @@ func TestSDKAdapter_CreateClientWithBaseURL(t *testing.T) {
 
 // TestSDKAdapter_ConvertMessages tests message conversion
 func TestSDKAdapter_ConvertMessages(t *testing.T) {
-	cfg := &anthropic.SDKConfig{
+	cfg := &SDKConfig{
 		Model:     "test-model",
 		APIKey:    "test-key",
 		MaxTokens: 2048,
 	}
 
-	client, err := anthropic.NewSDKAdapter(cfg)
+	client, err := NewSDKAdapter(cfg)
 	if err != nil {
 		t.Fatalf("Failed to create client: %v", err)
 	}
@@ -104,21 +104,21 @@ func TestSDKAdapter_ConvertMessages(t *testing.T) {
 
 // TestSDKAdapter_ConvertTools tests tool schema conversion
 func TestSDKAdapter_ConvertTools(t *testing.T) {
-	cfg := &anthropic.SDKConfig{
+	cfg := &SDKConfig{
 		Model:     "test-model",
 		APIKey:    "test-key",
 		MaxTokens: 2048,
 	}
 
-	client, err := anthropic.NewSDKAdapter(cfg)
+	client, err := NewSDKAdapter(cfg)
 	if err != nil {
 		t.Fatalf("Failed to create client: %v", err)
 	}
 
-	tools := []ToolDefinition{
+	tools := []model.ToolDefinition{
 		{
 			Type: "function",
-			Function: FunctionDefinition{
+			Function: model.FunctionDefinition{
 				Name:        "test_tool",
 				Description: "A test tool",
 				Parameters: map[string]any{

@@ -210,43 +210,6 @@ func TestSessionItem(t *testing.T) {
 	}
 }
 
-func TestFormatLastMessage(t *testing.T) {
-	tests := []struct {
-		name string
-		msg  string
-		want string
-	}{
-		{
-			name: "empty message",
-			msg:  "",
-			want: "No messages",
-		},
-		{
-			name: "short message",
-			msg:  "Hello",
-			want: "Hello",
-		},
-		{
-			name: "long message",
-			msg:  "This is a very long message that should be truncated",
-			want: "This is a very long message that should be trun...",
-		},
-		{
-			name: "exactly 50 chars",
-			msg:  string(make([]byte, 50)),
-			want: string(make([]byte, 50)),
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := formatLastMessage(tt.msg); got != tt.want {
-				t.Errorf("formatLastMessage() = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
-
 func TestFormatDate(t *testing.T) {
 	tests := []struct {
 		name string

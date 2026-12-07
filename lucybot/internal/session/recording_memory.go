@@ -28,9 +28,11 @@ func NewRecordingMemory(mem memory.Memory, recorder *Recorder, sessionID string)
 
 // SetSessionID updates the session ID for recording
 func (r *RecordingMemory) SetSessionID(sessionID string) {
+	fmt.Fprintf(os.Stderr, "[DEBUG] RecordingMemory.SetSessionID: old sessionID=%s, new sessionID=%s, recorder.sessionID=%s\n", r.sessionID, sessionID, r.recorder.GetSessionID())
 	r.sessionID = sessionID
 	// Note: We don't reinitialize the recorder since the session file already exists
 	// and we want to append to it
+	fmt.Fprintf(os.Stderr, "[DEBUG] RecordingMemory.SetSessionID: after: sessionID=%s, recorder.sessionID=%s\n", r.sessionID, r.recorder.GetSessionID())
 }
 
 // Add adds a message to memory and records it to the session

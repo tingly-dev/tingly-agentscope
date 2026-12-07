@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"os"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/tingly-dev/lucybot/internal/session"
@@ -45,7 +46,34 @@ func (a *App) listSessions() ([]*session.SessionInfo, error) {
 		return nil, fmt.Errorf("session manager is nil")
 	}
 
-	return mgr.List()
+	// Debug: log the project directory being used
+	fmt.Fprintf(os.Stderr, "[DEBUG] Listing sessions, project dir: %s\n", mgr.GetProjectDir())
+
+	sessions, err := mgr.List()
+	if err != nil {
+		return nil, fmt.Errorf("failed to list sessions: %w", err)
+	}
+
+	fmt.Fprintf(os.Stderr, "[DEBUG] Found %d sessions\n", len(sessions))
+	if len(sessions) > 0 {
+		// Show the 5 most recent sessions
+		fmt.Fprintf(os.Stderr, "[DEBUG] Most recent sessions:\n")
+		for i := 0; i < len(sessions) && i < 5; i++ {
+			s := sessions[i]
+			title := s.FirstQuery
+			if title == "" {
+				title = s.Name
+			}
+			if title == "" {
+				title = s.ID
+			}
+			if len(title) > 60 {
+				title = title[:57] + "..."
+			}
+			fmt.Fprintf(os.Stderr, "[DEBUG]   %s: %s (%d messages)\n", s.ID, title, s.MessageCount)
+		}
+	}
+	return sessions, nil
 }
 
 // SystemMsg is a message to display in the system output

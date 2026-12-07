@@ -152,10 +152,11 @@ func TestMessageRenderer_RenderTurn(t *testing.T) {
 	if output == "" {
 		t.Error("RenderTurn should return non-empty output")
 	}
-
-	// Should contain model symbol
-	if !strings.Contains(output, ModelSymbol) {
-		t.Error("Output should contain ModelSymbol")
+	if strings.Contains(output, "🤖") {
+		t.Error("Output should not contain assistant header emoji")
+	}
+	if !strings.Contains(stripAnsiCodes(output), "◦ ") {
+		t.Error("Output should prefix assistant text with model symbol")
 	}
 }
 
@@ -186,6 +187,31 @@ func TestMessageRenderer_RenderTurnWithTool(t *testing.T) {
 	// Should contain result indicator
 	if !strings.Contains(output, "Result:") {
 		t.Error("Output should contain 'Result:'")
+	}
+}
+
+func TestMessageRenderer_RenderTurnWithThinkingAndTool(t *testing.T) {
+	renderer := NewMessageRenderer(80)
+
+	turn := NewInteractionTurn("assistant", "Lucy")
+	turn.AddContentBlock(&message.ThinkingBlock{Thinking: "I should inspect the repo first."})
+	turn.AddContentBlock(&message.ToolUseBlock{
+		ID:    "tool_1",
+		Name:  "Glob",
+		Input: map[string]any{"pattern": "*.go"},
+	})
+
+	output := renderer.RenderTurn(turn)
+	stripped := stripAnsiCodes(output)
+
+	if !strings.Contains(stripped, "I should inspect the repo first.") {
+		t.Error("Output should include thinking content")
+	}
+	if !strings.Contains(stripped, ModelSymbol+" ") {
+		t.Error("Output should include model symbol prefix for thinking")
+	}
+	if !strings.Contains(stripped, "Glob") {
+		t.Error("Output should include tool call after thinking")
 	}
 }
 
@@ -253,10 +279,6 @@ func TestRenderTurnWithErrorBlock(t *testing.T) {
 
 	result := renderer.RenderTurn(turn)
 
-	// Should contain assistant header
-	if !strings.Contains(result, "TestAgent") {
-		t.Errorf("Rendered turn should contain agent name")
-	}
 	// Should contain text content
 	if !strings.Contains(result, "Hello") {
 		t.Errorf("Rendered turn should contain text content")

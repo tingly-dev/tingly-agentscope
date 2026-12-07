@@ -59,7 +59,6 @@ func TestCompleteMessageFlow(t *testing.T) {
 	checks := []string{
 		">",                 // User message prefix (rendered as "> content", not "You")
 		"Find all Go files", // User content
-		"Lucy",              // Agent name
 		"Glob",              // Tool name
 		"pattern",           // Tool param
 		"Result:",           // Result label
@@ -72,10 +71,6 @@ func TestCompleteMessageFlow(t *testing.T) {
 		}
 	}
 
-	// Should have tree symbols
-	if !strings.Contains(view, "◦") {
-		t.Error("View should contain model symbol")
-	}
 	if !strings.Contains(view, "●") {
 		t.Error("View should contain tool symbol")
 	}

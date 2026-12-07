@@ -418,18 +418,33 @@ func (a *SDKAdapter) parseResponse(resp *openai.ChatCompletion) *model.ChatRespo
 func (a *SDKAdapter) parseChoiceContent(choice *openai.ChatCompletionChoice) []message.ContentBlock {
 	var content []message.ContentBlock
 
-	// Text content
-	if choice.Message.Content != "" {
-		content = append(content, message.Text(choice.Message.Content))
-	}
+	// Track if we have structured tool calls
+	hasStructuredToolCalls := len(choice.Message.ToolCalls) > 0
 
-	// Tool calls
+	// Tool calls from structured response
 	for _, tc := range choice.Message.ToolCalls {
 		input := make(map[string]any)
 		if tc.Function.Arguments != "" {
 			json.Unmarshal([]byte(tc.Function.Arguments), &input)
 		}
 		content = append(content, message.ToolUse(tc.ID, tc.Function.Name, input))
+	}
+
+	// Text content
+	if choice.Message.Content != "" {
+		// If no structured tool calls, try parsing text format
+		if !hasStructuredToolCalls {
+			if textToolCalls := model.TryParseTextToolCalls(choice.Message.Content); len(textToolCalls) > 0 {
+				// Found tool calls in text format
+				content = append(content, textToolCalls...)
+			} else {
+				// Regular text content
+				content = append(content, message.Text(choice.Message.Content))
+			}
+		} else {
+			// We have structured tool calls, add text as-is
+			content = append(content, message.Text(choice.Message.Content))
+		}
 	}
 
 	return content

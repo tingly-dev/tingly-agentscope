@@ -285,12 +285,14 @@ func (a *SDKAdapter) parseResponse(resp *anthropic.Message) *model.ChatResponse 
 // parseContentBlocks converts SDK content blocks to internal format.
 func (a *SDKAdapter) parseContentBlocks(blocks []anthropic.ContentBlockUnion) []message.ContentBlock {
 	result := make([]message.ContentBlock, 0, len(blocks))
+	var hasToolUse bool
 
 	for _, block := range blocks {
 		switch b := block.AsAny().(type) {
 		case anthropic.TextBlock:
 			result = append(result, message.Text(b.Text))
 		case anthropic.ToolUseBlock:
+			hasToolUse = true
 			// Input is json.RawMessage, need to unmarshal
 			var inputMap map[string]any
 			json.Unmarshal(b.Input, &inputMap)
@@ -303,6 +305,23 @@ func (a *SDKAdapter) parseContentBlocks(blocks []anthropic.ContentBlockUnion) []
 			result = append(result, &message.ThinkingBlock{
 				Thinking: b.Thinking,
 			})
+		}
+	}
+
+	// If no tool use blocks found, try parsing text blocks for embedded tool calls
+	if !hasToolUse {
+		for i, block := range result {
+			if tb, ok := block.(*message.TextBlock); ok {
+				if textToolCalls := model.TryParseTextToolCalls(tb.Text); len(textToolCalls) > 0 {
+					// Replace text with parsed tool calls
+					newResult := make([]message.ContentBlock, 0, len(result)-1+len(textToolCalls))
+					newResult = append(newResult, result[:i]...)
+					newResult = append(newResult, textToolCalls...)
+					newResult = append(newResult, result[i+1:]...)
+					result = newResult
+					break
+				}
+			}
 		}
 	}
 

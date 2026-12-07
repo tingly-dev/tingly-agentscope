@@ -103,6 +103,11 @@ var chatCommand = &cli.Command{
 			cfg = config.GetDefaultConfig()
 		}
 
+		// Load ~/.lucybot/agents/default.toml as the default runtime agent definition.
+		if err := applyDefaultAgentDefinition(cfg); err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: failed to load default agent: %v\n", err)
+		}
+
 		// Override model if specified
 		if c.String("model") != "" {
 			cfg.Agent.Model.ModelName = c.String("model")
@@ -381,7 +386,17 @@ Default locations:
 			return fmt.Errorf("failed to save config: %w", err)
 		}
 
+		// Create/update default agent definition in ~/.lucybot/agents/default.toml.
+		defaultAgentPath, err := getGlobalDefaultAgentPath()
+		if err != nil {
+			return fmt.Errorf("failed to determine default agent path: %w", err)
+		}
+		if err := writeDefaultAgentFile(defaultAgentPath, cfg.Agent.Model.ModelType, cfg.Agent.Model.ModelName); err != nil {
+			return fmt.Errorf("failed to write default agent file: %w", err)
+		}
+
 		fmt.Printf("\n✅ Configuration saved to: %s\n", outputPath)
+		fmt.Printf("✅ Default agent saved to: %s\n", defaultAgentPath)
 
 		if apiKey == "" {
 			fmt.Println("\n⚠️  Remember to set your API key:")
@@ -401,6 +416,61 @@ Default locations:
 
 		return nil
 	},
+}
+
+func getGlobalDefaultAgentPath() (string, error) {
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(homeDir, ".lucybot", "agents", "default.toml"), nil
+}
+
+func applyDefaultAgentDefinition(cfg *config.Config) error {
+	agentPath, err := getGlobalDefaultAgentPath()
+	if err != nil {
+		return err
+	}
+
+	agentDef, err := agent.LoadFromFile(agentPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+
+	cfg.Agent = agentDef.ToConfig(cfg)
+	return nil
+}
+
+func writeDefaultAgentFile(path, modelType, modelName string) error {
+	if modelType == "" {
+		modelType = "openai"
+	}
+	if modelName == "" {
+		modelName = "gpt-4o"
+	}
+
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return err
+	}
+
+	content := fmt.Sprintf(`name = "default"
+description = "Default LucyBot agent"
+mode = "primary"
+model_type = %q
+model_name = %q
+max_iters = 150
+temperature = 0.3
+max_tokens = 8000
+
+system_prompt = '''
+%s
+'''
+`, modelType, modelName, config.DefaultAgentSystemPrompt)
+
+	return os.WriteFile(path, []byte(content), 0644)
 }
 
 var toolsCommand = &cli.Command{

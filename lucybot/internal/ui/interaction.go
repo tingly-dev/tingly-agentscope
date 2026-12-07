@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"strings"
+
 	"github.com/tingly-dev/tingly-agentscope/pkg/message"
 )
 
@@ -151,4 +153,17 @@ func (t *InteractionTurn) GetErrorBlocks() []*message.ErrorBlock {
 		}
 	}
 	return blocks
+}
+
+// HasTextContent returns true if the turn contains any non-empty text blocks
+func (t *InteractionTurn) HasTextContent() bool {
+	for _, block := range t.Blocks {
+		if text, ok := block.(*message.TextBlock); ok {
+			trimmed := strings.TrimSpace(text.Text)
+			if trimmed != "" {
+				return true
+			}
+		}
+	}
+	return false
 }

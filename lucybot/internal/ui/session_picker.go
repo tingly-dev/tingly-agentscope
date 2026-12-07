@@ -304,13 +304,12 @@ func (i sessionItem) Title() string {
 }
 
 func (i sessionItem) Description() string {
-	// Show agent name, message count, date, and last message preview
-	lastMsgPreview := formatLastMessage(i.LastMessage)
-	return fmt.Sprintf("%s • %d messages • %s • %s",
+	// Show agent name, message count, date, and session ID
+	return fmt.Sprintf("%s • %d messages • %s • ID: %s",
 		i.AgentName,
 		i.MessageCount,
 		formatDate(i.CreatedAt),
-		lastMsgPreview)
+		i.ID)
 }
 
 func (i sessionItem) FilterValue() string {
@@ -322,14 +321,4 @@ func formatDate(t time.Time) string {
 		return "unknown"
 	}
 	return t.Format("2006-01-02 15:04")
-}
-
-func formatLastMessage(msg string) string {
-	if msg == "" {
-		return "No messages"
-	}
-	if len(msg) > 50 {
-		return msg[:47] + "..."
-	}
-	return msg
 }
